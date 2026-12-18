@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
+import { supabase } from '../lib/supabase';
+import { clearProfileCache, getProfile } from '../lib/auth';
 
-const navigationItems = [
+const adminItems = [
   { to: '/dashboard', label: '📊 Dashboard' },
   { to: '/branches', label: '🏪 Branches' },
   { to: '/purchases', label: '🧾 Purchases / GRN' },
@@ -12,10 +14,55 @@ const navigationItems = [
   { label: '📋 Orders', disabled: true },
 ];
 
+const franchiseItems = [
+  { to: '/franchise-dashboard', label: '📊 Dashboard' },
+  { to: '/franchise/purchases', label: '🧾 Purchases / GRN' },
+  { to: '/franchise/products', label: '📦 Products & Stock' },
+  { to: '/franchise/reports', label: '📈 Reports' },
+  { to: '/franchise/petty-cash', label: '💰 Petty Cash' },
+  { to: '/franchise/day-end', label: '🌙 Day End' },
+  { to: '/franchise/cashiers', label: '👥 My Cashiers' },
+];
+
 export default function AdminSidebar() {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
+  const [profile, setProfile] = useState(null);
+  const [loaded, setLoaded] = useState(false);
   const closeMenu = () => setOpen(false);
+
+  useEffect(() => {
+    let active = true;
+    getProfile(true)
+      .then((currentProfile) => {
+        if (active) setProfile(currentProfile);
+      })
+      .catch((error) => {
+        console.error('Unable to load sidebar profile:', error);
+      })
+      .finally(() => {
+        if (active) setLoaded(true);
+      });
+    return () => { active = false; };
+  }, []);
+
+  const handleLogout = async () => {
+    const { error } = await supabase.auth.signOut();
+    if (error) {
+      alert('Unable to sign out: ' + error.message);
+      return;
+    }
+    clearProfileCache();
+    navigate('/');
+  };
+
+  const role = profile?.role;
+  const navigationItems =
+    role === 'admin'
+      ? adminItems
+      : role === 'franchise_admin'
+      ? franchiseItems
+      : [];
 
   return (
     <>
@@ -31,12 +78,15 @@ export default function AdminSidebar() {
       <aside className={`admin-sidebar ${open ? 'open' : ''}`}>
         <div className="admin-brand">
           <h1>Chai<span>Kade</span></h1>
-          <span className="admin-tag">Admin Portal</span>
+          <span className="admin-tag">
+            {role === 'franchise_admin' ? 'Franchise Portal' : 'Admin Portal'}
+          </span>
           <button type="button" className="admin-sidebar-close" aria-label="Close menu" onClick={closeMenu}>✕</button>
         </div>
 
         <nav className="admin-nav" aria-label="Admin navigation">
-          {navigationItems.map((item) =>
+          {!loaded && <div className="admin-nav-loading">Loading menu…</div>}
+          {loaded && navigationItems.map((item) =>
             item.disabled ? (
               <button key={item.label} type="button" className="admin-nav-item" disabled>{item.label}</button>
             ) : (
@@ -48,7 +98,16 @@ export default function AdminSidebar() {
           )}
         </nav>
 
-        <button type="button" className="admin-logout" onClick={() => { closeMenu(); navigate('/'); }}>Logout</button>
+        <button
+          type="button"
+          className="admin-logout"
+          onClick={() => {
+            closeMenu();
+            handleLogout();
+          }}
+        >
+          Logout
+        </button>
       </aside>
     </>
   );

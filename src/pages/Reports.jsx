@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import AdminSidebar from '../components/AdminSidebar';
+import { getProfile } from '../lib/auth';
 
 const DEFAULT_ROYALTY_RATE = 5; // percent fallback
 
@@ -19,6 +20,7 @@ export default function Reports() {
   const [fromDate, setFromDate] = useState(toDateInput(thirtyDaysAgo));
   const [toDate, setToDate] = useState(toDateInput(today));
   const [branchFilter, setBranchFilter] = useState('all');
+  const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
 
   const [orders, setOrders] = useState([]);
@@ -53,6 +55,12 @@ export default function Reports() {
   // ---- Load ----
   const loadData = useCallback(async () => {
     setLoading(true);
+    const currentProfile = await getProfile(true);
+    setProfile(currentProfile);
+    const scopedBranch =
+      currentProfile?.role === 'franchise_admin'
+        ? currentProfile.branch
+        : branchFilter;
 
     const fromIso = new Date(fromDate + 'T00:00:00.000Z').toISOString();
     const toIso = new Date(toDate + 'T23:59:59.999Z').toISOString();
@@ -91,21 +99,33 @@ export default function Reports() {
       .lte('day_date', toDate)
       .order('day_date', { ascending: true });
 
-    if (branchFilter !== 'all') {
-      if (branchFilter === 'main') {
+    if (scopedBranch !== 'all') {
+      if (scopedBranch === 'main') {
         ordersQ = ordersQ.or('branch_type.eq.main,branch_type.is.null');
         pettyQ = pettyQ.or('branch_type.eq.main,branch_type.is.null');
         wastageQ = wastageQ.or('branch_type.eq.main,branch_type.is.null');
+        purchasesQ = purchasesQ.or('branch_type.eq.main,branch_type.is.null');
         // Royalty only for franchise — main doesn't have dues
         royalDuesQ = royalDuesQ.eq('branch_type', 'main'); // returns none
         royaltyQ = royaltyQ.eq('branch_type', 'main');
       } else {
-        ordersQ = ordersQ.eq('branch_type', branchFilter);
-        pettyQ = pettyQ.eq('branch_type', branchFilter);
-        wastageQ = wastageQ.eq('branch_type', branchFilter);
-        royaltyQ = royaltyQ.eq('branch_type', branchFilter);
-        royalDuesQ = royalDuesQ.eq('branch_type', branchFilter);
+        ordersQ = ordersQ.eq('branch_type', scopedBranch);
+        pettyQ = pettyQ.eq('branch_type', scopedBranch);
+        wastageQ = wastageQ.eq('branch_type', scopedBranch);
+        purchasesQ = purchasesQ.eq('branch_type', scopedBranch);
+        royaltyQ = royaltyQ.eq('branch_type', scopedBranch);
+        royalDuesQ = royalDuesQ.eq('branch_type', scopedBranch);
       }
+    }
+
+    let cashiersQuery = supabase.from('cashiers').select('*');
+    let franchisesQuery = supabase
+      .from('franchise_branches')
+      .select('*')
+      .order('display_name');
+    if (currentProfile?.role === 'franchise_admin') {
+      cashiersQuery = cashiersQuery.eq('branch_type', scopedBranch);
+      franchisesQuery = franchisesQuery.eq('branch_key', scopedBranch);
     }
 
     const [
@@ -124,10 +144,10 @@ export default function Reports() {
       wastageQ,
       purchasesQ,
       supabase.from('products').select('*'),
-      supabase.from('cashiers').select('*'),
+      cashiersQuery,
       royaltyQ,
       royalDuesQ,
-      supabase.from('franchise_branches').select('*').order('display_name'),
+      franchisesQuery,
     ]);
 
     // Flatten order_items
@@ -206,6 +226,7 @@ export default function Reports() {
     () => [{ key: 'all', label: 'All Branches' }, ...allBranches],
     [allBranches]
   );
+  const isFranchiseAdmin = profile?.role === 'franchise_admin';
 
   // ---- Product cost map from purchase_items ----
   const productCostMap = useMemo(() => {
@@ -246,13 +267,19 @@ export default function Reports() {
       wastageLoss += unitCost * Number(w.qty || 0);
     });
 
-    const pettyTotal = pettyExpenses.reduce(
+    const materialExpenseTotal = pettyExpenses
+      .filter((expense) => expense.expense_type === 'material')
+      .reduce((sum, expense) => sum + Number(expense.amount || 0), 0);
+    const pettyTotal = pettyExpenses
+      .filter((expense) => expense.expense_type !== 'material')
+      .reduce(
       (s, e) => s + Number(e.amount || 0),
       0
-    );
+      );
 
     const grossProfit = revenue - cogs;
-    const netProfit = grossProfit - pettyTotal - wastageLoss;
+    const totalExpenses = cogs + pettyTotal + materialExpenseTotal + wastageLoss;
+    const netProfit = revenue - totalExpenses;
     const grossMarginPct = revenue > 0 ? (grossProfit / revenue) * 100 : 0;
     const netMarginPct = revenue > 0 ? (netProfit / revenue) * 100 : 0;
 
@@ -312,6 +339,8 @@ export default function Reports() {
       cogs,
       wastageLoss,
       pettyTotal,
+      materialExpenseTotal,
+      totalExpenses,
       grossProfit,
       netProfit,
       grossMarginPct,
@@ -464,7 +493,11 @@ export default function Reports() {
             <h2>Profit & Loss Report</h2>
             <p>
               {fromDate} → {toDate} ·{' '}
-              {branchFilter === 'all' ? 'All Branches' : branchFilter}
+              {isFranchiseAdmin
+                ? franchiseDisplay(profile.branch)
+                : branchFilter === 'all'
+                ? 'All Branches'
+                : branchFilter}
             </p>
           </div>
         </header>
@@ -487,7 +520,7 @@ export default function Reports() {
               onChange={(e) => setToDate(e.target.value)}
             />
           </div>
-          <div className="filter-group">
+          {!isFranchiseAdmin && <div className="filter-group">
             <label>Branch</label>
             <select
               value={branchFilter}
@@ -499,7 +532,7 @@ export default function Reports() {
                 </option>
               ))}
             </select>
-          </div>
+          </div>}
           <div className="report-presets">
             <button className="filter-reset" onClick={() => presetRange(1)}>
               Today
@@ -561,6 +594,25 @@ export default function Reports() {
                 </div>
               </div>
 
+              <div className="pl-equation panel glass-light">
+                <div>
+                  <span>Total sales</span>
+                  <strong>Rs. {report.revenue.toFixed(2)}</strong>
+                </div>
+                <b>−</b>
+                <div>
+                  <span>Total expenses</span>
+                  <strong>Rs. {report.totalExpenses.toFixed(2)}</strong>
+                </div>
+                <b>=</b>
+                <div>
+                  <span>Profit</span>
+                  <strong className={report.netProfit >= 0 ? 'green' : 'red'}>
+                    Rs. {report.netProfit.toFixed(2)}
+                  </strong>
+                </div>
+              </div>
+
               {/* Full P&L Statement */}
               <div className="panel glass-light pl-statement">
                 <div className="panel-header">
@@ -612,6 +664,10 @@ export default function Reports() {
                       <td>− Rs. {report.pettyTotal.toFixed(2)}</td>
                     </tr>
                     <tr>
+                      <td>Material Expenses</td>
+                      <td>− Rs. {report.materialExpenseTotal.toFixed(2)}</td>
+                    </tr>
+                    <tr>
                       <td>Wastage Loss</td>
                       <td>− Rs. {report.wastageLoss.toFixed(2)}</td>
                     </tr>
@@ -619,12 +675,20 @@ export default function Reports() {
                       <td>Total Operating Expenses</td>
                       <td>
                         − Rs.{' '}
-                        {(report.pettyTotal + report.wastageLoss).toFixed(2)}
+                        {(
+                          report.pettyTotal +
+                          report.materialExpenseTotal +
+                          report.wastageLoss
+                        ).toFixed(2)}
                       </td>
+                    </tr>
+                    <tr className="pl-total">
+                      <td>Total Expenses (COGS + operating expenses)</td>
+                      <td>− Rs. {report.totalExpenses.toFixed(2)}</td>
                     </tr>
 
                     <tr className="pl-final">
-                      <td>Net Profit</td>
+                      <td>Net Profit (Sales − Expenses)</td>
                       <td className={report.netProfit >= 0 ? 'green' : 'red'}>
                         Rs. {report.netProfit.toFixed(2)}
                       </td>
@@ -662,12 +726,12 @@ export default function Reports() {
                             {r.branch}
                           </code>
                         </div>
-                        <button
+                        {!isFranchiseAdmin && <button
                           className="admin-refresh-btn"
                           onClick={() => openRoyaltyModal(r.branch)}
                         >
                           💵 Record Payment
-                        </button>
+                        </button>}
                       </div>
                       <div className="royalty-row">
                         <span>Sales ({fromDate} → {toDate})</span>
@@ -895,7 +959,7 @@ export default function Reports() {
       </main>
 
       {/* Royalty modal */}
-      {showRoyaltyModal && (
+      {showRoyaltyModal && !isFranchiseAdmin && (
         <div
           className="modal-backdrop"
           onClick={() => setShowRoyaltyModal(false)}

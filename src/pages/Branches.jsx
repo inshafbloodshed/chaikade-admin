@@ -1,11 +1,10 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import AdminSidebar from '../components/AdminSidebar';
+import { createFranchiseWithOwner } from '../lib/provisionFranchise';
 
 const emptyForm = () => ({
   id: null,
-  branch_key: '',
   display_name: '',
   location: '',
   owner_name: '',
@@ -15,12 +14,11 @@ const emptyForm = () => ({
 });
 
 export default function Branches() {
-  const navigate = useNavigate();
-
   const [branches, setBranches] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [createdCredentials, setCreatedCredentials] = useState(null);
 
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(emptyForm());
@@ -49,7 +47,6 @@ export default function Branches() {
   const openEdit = (b) => {
     setForm({
       id: b.id,
-      branch_key: b.branch_key,
       display_name: b.display_name,
       location: b.location || '',
       owner_name: b.owner_name || '',
@@ -65,14 +62,13 @@ export default function Branches() {
     e.preventDefault();
     setError('');
 
-    const key = form.branch_key.trim().toLowerCase().replace(/\s+/g, '-');
-    if (!key) return setError('Branch key is required');
-    if (!/^[a-z0-9-]+$/.test(key))
-      return setError('Branch key must be lowercase, alphanumeric, or dash only');
     if (!form.display_name.trim()) return setError('Display name is required');
+    if (!form.location.trim()) return setError('Location is required');
+    if (!form.owner_name.trim()) return setError('Owner name is required');
+    if (!form.owner_phone.trim()) return setError('Owner phone is required');
 
     const rate = Number(form.royalty_rate);
-    if (isNaN(rate) || rate < 0 || rate > 100)
+    if (!Number.isFinite(rate) || rate < 0 || rate > 100)
       return setError('Royalty rate must be 0–100');
 
     setSaving(true);
@@ -92,18 +88,15 @@ export default function Branches() {
           .eq('id', form.id);
         if (updErr) throw updErr;
       } else {
-        const { error: insErr } = await supabase
-          .from('franchise_branches')
-          .insert({
-            branch_key: key,
-            display_name: form.display_name.trim(),
-            location: form.location.trim(),
-            owner_name: form.owner_name.trim(),
-            owner_phone: form.owner_phone.trim(),
-            royalty_rate: rate,
-            active: form.active,
-          });
-        if (insErr) throw insErr;
+        const result = await createFranchiseWithOwner({
+          display_name: form.display_name.trim(),
+          location: form.location.trim(),
+          owner_name: form.owner_name.trim(),
+          owner_phone: form.owner_phone.trim(),
+          royalty_rate: rate,
+          active: form.active,
+        });
+        setCreatedCredentials(result.credentials);
       }
 
       setShowForm(false);
@@ -214,18 +207,30 @@ export default function Branches() {
           >
             <h3>{form.id ? 'Edit Franchise' : 'New Franchise'}</h3>
             <p className="modal-sub">
-              Add a franchise branch with a unique key
+              {form.id
+                ? 'Update franchise owner and branch details'
+                : 'Create a branch and its franchise owner account'}
             </p>
             <form className="modal-form" onSubmit={handleSave}>
               <div className="grn-field">
-                <label>Branch Key (unique)</label>
+                <label>Owner Name</label>
                 <input
-                  value={form.branch_key}
+                  value={form.owner_name}
                   onChange={(e) =>
-                    setForm({ ...form, branch_key: e.target.value })
+                    setForm({ ...form, owner_name: e.target.value })
                   }
-                  placeholder="franchise-colombo"
-                  disabled={!!form.id}
+                  placeholder="Mr. Perera"
+                  required
+                />
+              </div>
+              <div className="grn-field">
+                <label>Owner Phone</label>
+                <input
+                  value={form.owner_phone}
+                  onChange={(e) =>
+                    setForm({ ...form, owner_phone: e.target.value })
+                  }
+                  placeholder="+94 77 ..."
                   required
                 />
               </div>
@@ -248,26 +253,7 @@ export default function Branches() {
                     setForm({ ...form, location: e.target.value })
                   }
                   placeholder="Colombo"
-                />
-              </div>
-              <div className="grn-field">
-                <label>Owner Name</label>
-                <input
-                  value={form.owner_name}
-                  onChange={(e) =>
-                    setForm({ ...form, owner_name: e.target.value })
-                  }
-                  placeholder="Mr. Perera"
-                />
-              </div>
-              <div className="grn-field">
-                <label>Owner Phone</label>
-                <input
-                  value={form.owner_phone}
-                  onChange={(e) =>
-                    setForm({ ...form, owner_phone: e.target.value })
-                  }
-                  placeholder="+94 77 ..."
+                  required
                 />
               </div>
               <div className="grn-field">
@@ -278,22 +264,23 @@ export default function Branches() {
                   max="100"
                   step="0.1"
                   value={form.royalty_rate}
+                  required
                   onChange={(e) =>
                     setForm({ ...form, royalty_rate: e.target.value })
                   }
                 />
               </div>
               <div className="grn-field">
-                <label className="checkbox-label">
-                  <input
-                    type="checkbox"
-                    checked={form.active}
-                    onChange={(e) =>
-                      setForm({ ...form, active: e.target.checked })
-                    }
-                  />
-                  &nbsp;Active
-                </label>
+                <label>Status</label>
+                <select
+                  value={form.active ? 'active' : 'inactive'}
+                  onChange={(e) =>
+                    setForm({ ...form, active: e.target.value === 'active' })
+                  }
+                >
+                  <option value="active">Active</option>
+                  <option value="inactive">Inactive</option>
+                </select>
               </div>
 
               {error && <p className="error">{error}</p>}
@@ -320,6 +307,43 @@ export default function Branches() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {createdCredentials && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setCreatedCredentials(null)}
+        >
+          <div
+            className="modal-card glass"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3>Franchise created</h3>
+            <p className="modal-sub">
+              Share these sign-in details with the owner now. The temporary
+              password will not be shown again.
+            </p>
+            <div className="franchise-credentials">
+              <div>
+                <span>Username</span>
+                <code>{createdCredentials.username}</code>
+              </div>
+              <div>
+                <span>Temporary password</span>
+                <code>{createdCredentials.password}</code>
+              </div>
+            </div>
+            <div className="grn-form-actions">
+              <button
+                type="button"
+                className="admin-refresh-btn"
+                onClick={() => setCreatedCredentials(null)}
+              >
+                Done
+              </button>
+            </div>
           </div>
         </div>
       )}

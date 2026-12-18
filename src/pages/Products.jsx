@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { supabase } from '../lib/supabase';
 import AdminSidebar from '../components/AdminSidebar';
+import { getProfile } from '../lib/auth';
 
 const CATEGORIES = ['Snacks', 'Shorteats', 'Beverages', 'Serving Items', 'Packaging', 'Cleaning', 'Other'];
 
@@ -10,6 +11,7 @@ function emptyForm() {
 
 export default function Products() {
   const [products, setProducts] = useState([]);
+  const [profile, setProfile] = useState(null);
   const [stockMap, setStockMap] = useState({});         // product_id -> { branch: qty }
   const [warehouseMap, setWarehouseMap] = useState({}); // product_id -> qty
   const [branches, setBranches] = useState([{ key: 'main', label: 'Main Branch' }]);
@@ -22,6 +24,8 @@ export default function Products() {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
   const [form, setForm] = useState(emptyForm());
+  const [imagePreviewOpen, setImagePreviewOpen] = useState(false);
+  const [imagePreviewError, setImagePreviewError] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const fileInputRef = useRef(null);
@@ -40,18 +44,32 @@ export default function Products() {
 
   const loadAll = useCallback(async () => {
     setLoading(true);
+    const currentProfile = await getProfile(true);
+    const isFranchiseAdmin = currentProfile?.role === 'franchise_admin';
+    setProfile(currentProfile);
     const [{ data: prods }, { data: allStock }, { data: wh }, { data: cashiers }] =
       await Promise.all([
         supabase.from('products').select('*').order('name', { ascending: true }),
-        supabase.from('branch_stock').select('*'),
-        supabase.from('warehouse_stock').select('*'),
-        supabase.from('cashiers').select('branch_type, location, name'),
+        isFranchiseAdmin
+          ? supabase
+              .from('branch_stock')
+              .select('*')
+              .eq('branch_type', currentProfile.branch)
+          : supabase.from('branch_stock').select('*'),
+        isFranchiseAdmin
+          ? Promise.resolve({ data: [] })
+          : supabase.from('warehouse_stock').select('*'),
+        isFranchiseAdmin
+          ? Promise.resolve({ data: [] })
+          : supabase.from('cashiers').select('branch_type, location, name'),
       ]);
 
     setProducts(prods || []);
 
     // branches
-    const map = new Map([['main', 'Main Branch']]);
+    const map = isFranchiseAdmin
+      ? new Map([[currentProfile.branch, currentProfile.location || currentProfile.branch]])
+      : new Map([['main', 'Main Branch']]);
     (cashiers || []).forEach((c) => {
       const k = c.branch_type || 'main';
       if (k === 'main') return;
@@ -70,6 +88,7 @@ export default function Products() {
 
     // Keep selectedBranch valid
     setSelectedBranch((prev) => {
+      if (isFranchiseAdmin) return currentProfile.branch;
       if (branchList.find((b) => b.key === prev)) return prev;
       return branchList[0]?.key || 'main';
     });
@@ -94,6 +113,8 @@ export default function Products() {
   const openAdd = () => {
     setForm(emptyForm());
     setError('');
+    setImagePreviewOpen(false);
+    setImagePreviewError(false);
     setShowForm(true);
   };
 
@@ -107,6 +128,8 @@ export default function Products() {
       image_url: p.image_url || '',
     });
     setError('');
+    setImagePreviewOpen(false);
+    setImagePreviewError(false);
     setShowForm(true);
   };
 
@@ -126,6 +149,8 @@ export default function Products() {
     }
     const { data: urlData } = supabase.storage.from('product-images').getPublicUrl(fileName);
     setForm((prev) => ({ ...prev, image_url: urlData.publicUrl }));
+    setImagePreviewError(false);
+    setImagePreviewOpen(false);
     setUploading(false);
   };
 
@@ -180,7 +205,7 @@ export default function Products() {
   };
 
   const handleDelete = async (p) => {
-    if (!confirm(`Delete "${p.name}"? Stock rows will also be removed.`)) return;
+    if (!confirm(`Delete "${p.name}"? Stock rows will also be removed. Existing bills will keep their saved item details.`)) return;
     const { error: err } = await supabase.from('products').delete().eq('id', p.id);
     if (err) return alert('Delete failed: ' + err.message);
     await loadAll();
@@ -314,6 +339,7 @@ export default function Products() {
   // Selected branch label
   const selectedBranchLabel =
     branches.find((b) => b.key === selectedBranch)?.label || selectedBranch;
+  const isFranchiseAdmin = profile?.role === 'franchise_admin';
 
   return (
     <div className="admin-root">
@@ -322,11 +348,15 @@ export default function Products() {
       <main className="admin-main">
         <header className="admin-header">
           <div>
-            <h2>Products & Stock</h2>
-            <p>Stock overview — distribution to branches</p>
+            <h2>Products &amp; Stock</h2>
+            <p>
+              {isFranchiseAdmin
+                ? `Product stock for ${selectedBranchLabel}`
+                : 'Stock overview — distribution to branches'}
+            </p>
           </div>
           <div className="products-header-actions">
-            <div className="filter-group">
+            {!isFranchiseAdmin && <div className="filter-group">
               <label>Selected Branch</label>
               <select
                 value={selectedBranch}
@@ -336,46 +366,118 @@ export default function Products() {
                   <option key={b.key} value={b.key}>{b.label}</option>
                 ))}
               </select>
-            </div>
-            <button className="admin-refresh-btn" onClick={showForm ? () => setShowForm(false) : openAdd}>
+            </div>}
+            {!isFranchiseAdmin && <button className="admin-refresh-btn" onClick={showForm ? () => setShowForm(false) : openAdd}>
               {showForm ? '✕ Close' : '➕ Add Product'}
-            </button>
+            </button>}
           </div>
         </header>
 
         <section className="admin-content">
-          {showForm && (
+          {showForm && !isFranchiseAdmin && (
             <div className="prod-form-card glass-light">
-              <h3>{form.id ? 'Edit Product' : 'New Product'}</h3>
+              <div className="prod-form-heading">
+                <div className="prod-form-heading-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="m12 3 9 5-9 5-9-5 9-5Z" />
+                    <path d="M3 8v9l9 5 9-5V8M12 13v9" />
+                  </svg>
+                </div>
+                <div className="prod-form-heading-copy">
+                  <span className="prod-form-eyebrow">{form.id ? 'PRODUCT DETAILS' : 'PRODUCT CATALOG'}</span>
+                  <h3>{form.id ? 'Edit product' : 'Add a product'}</h3>
+                  <p>{form.id ? 'Update its details and reorder level.' : 'Add a new item to your catalog and set its pricing.'}</p>
+                </div>
+                <button
+                  type="button"
+                  className="prod-form-close"
+                  onClick={() => setShowForm(false)}
+                  disabled={saving}
+                  aria-label="Close product form"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                    <path d="m18 6-12 12M6 6l12 12" />
+                  </svg>
+                </button>
+              </div>
               <form onSubmit={handleSave} className="prod-form">
                 <div className="prod-form-grid">
-                  <div className="grn-field"><label>Name</label><input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required /></div>
-                  <div className="grn-field"><label>Category</label>
-                    <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
+                  <div className="grn-field prod-form-field">
+                    <label htmlFor="product-category">Category</label>
+                    <select id="product-category" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
                       {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
                     </select>
                   </div>
-                  <div className="grn-field"><label>Price (Rs.)</label><input type="number" min="0" step="0.01" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} required /></div>
-                  <div className="grn-field"><label>Min Reorder Qty</label><input type="number" min="0" value={form.min_qty} onChange={(e) => setForm({ ...form, min_qty: e.target.value })} /></div>
-                </div>
-
-                <div className="grn-field">
-                  <label>Product Image</label>
-                  <input ref={fileInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={(e) => handleImageUpload(e.target.files[0])} />
-                  <div className="prod-image-row">
-                    <button type="button" className="filter-reset" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
-                      {uploading ? 'Uploading…' : form.image_url ? '🔄 Change Image' : '📷 Upload Image'}
-                    </button>
-                    {form.image_url && <img src={form.image_url} alt="preview" className="prod-image-preview" />}
+                  <div className="grn-field prod-form-field">
+                    <label htmlFor="product-name">Product name <span>Required</span></label>
+                    <input id="product-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Chicken roll" required />
+                  </div>
+                  <div className="grn-field prod-form-field">
+                    <label htmlFor="product-price">Selling price <span>Rs.</span></label>
+                    <input id="product-price" type="number" min="0" step="0.01" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} placeholder="0.00" required />
+                  </div>
+                  <div className="grn-field prod-form-field">
+                    <label htmlFor="product-min-qty">Minimum stock level</label>
+                    <input id="product-min-qty" type="number" min="0" value={form.min_qty} onChange={(e) => setForm({ ...form, min_qty: e.target.value })} placeholder="0" />
+                    <small>Get a low-stock alert at this quantity.</small>
                   </div>
                 </div>
 
-                {error && <p className="error">{error}</p>}
+                <div className="grn-field prod-image-field">
+                  <div className="prod-image-label-row">
+                    <label>Product image <span>Optional</span></label>
+                    <button type="button" className="prod-image-button" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
+                      {uploading ? 'Uploading…' : form.image_url ? 'Change image' : 'Choose image'}
+                    </button>
+                  </div>
+                  <input ref={fileInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={(e) => handleImageUpload(e.target.files[0])} />
+                  <div className={`prod-image-dropzone ${form.image_url ? 'has-image' : ''}`}>
+                    {form.image_url && !imagePreviewError ? (
+                      <button
+                        type="button"
+                        className="prod-image-preview-trigger"
+                        onClick={() => setImagePreviewOpen((expanded) => !expanded)}
+                        aria-expanded={imagePreviewOpen}
+                      >
+                        <img
+                          src={form.image_url}
+                          alt="Product preview"
+                          className="prod-image-preview"
+                          onError={() => setImagePreviewError(true)}
+                        />
+                        <span>{imagePreviewOpen ? 'Collapse' : 'Expand'}</span>
+                      </button>
+                    ) : (
+                      <span className="prod-image-upload-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M12 16V4m0 0L8 8m4-4 4 4" />
+                          <path d="M20 16.5v2A1.5 1.5 0 0 1 18.5 20h-13A1.5 1.5 0 0 1 4 18.5v-2" />
+                        </svg>
+                      </span>
+                    )}
+                    <div className="prod-image-copy">
+                      <strong>{imagePreviewError ? 'Preview unavailable' : form.image_url ? 'Image ready' : 'Add a product photo'}</strong>
+                      <span>{imagePreviewError ? 'The uploaded image could not be loaded. Choose it again to retry.' : form.image_url ? 'Select the thumbnail to expand the preview.' : 'Choose an image to add it to this product.'}</span>
+                    </div>
+                  </div>
+                  {form.image_url && !imagePreviewError && imagePreviewOpen && (
+                    <div className="prod-image-expanded">
+                      <img
+                        src={form.image_url}
+                        alt={`${form.name || 'Product'} expanded preview`}
+                        onError={() => setImagePreviewError(true)}
+                      />
+                    </div>
+                  )}
+                </div>
 
-                <div className="grn-form-actions">
-                  <button type="button" className="filter-reset" onClick={() => setShowForm(false)} disabled={saving}>Cancel</button>
-                  <button type="submit" className="admin-refresh-btn" disabled={saving || uploading}>
-                    {saving ? 'Saving…' : form.id ? '💾 Update Product' : '💾 Save Product'}
+                {error && <p className="error prod-form-error">{error}</p>}
+
+                <div className="prod-form-actions">
+                  <button type="button" className="prod-form-cancel" onClick={() => setShowForm(false)} disabled={saving}>Cancel</button>
+                  <button type="submit" className="prod-form-submit" disabled={saving || uploading}>
+                    {saving ? 'Saving…' : form.id ? 'Update product' : 'Save product'}
+                    {!saving && <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg>}
                   </button>
                 </div>
               </form>
@@ -392,7 +494,9 @@ export default function Products() {
                 const wh = warehouseMap[p.id] ?? 0;
                 const branchStocks = stockMap[p.id] || {};
                 const selectedQty = branchStocks[selectedBranch] ?? 0;
-                const total = totalStock(p.id);
+                const total = isFranchiseAdmin
+                  ? selectedQty
+                  : totalStock(p.id);
                 const isLow = total <= p.min_qty;
                 const isSelectedLow = selectedQty <= p.min_qty;
                 const editingThis = quickEdit === p.id;
@@ -412,10 +516,10 @@ export default function Products() {
                           <span>Total Stock</span>
                           <strong className={isLow ? 'low-qty' : ''}>{total}</strong>
                         </div>
-                        <div className="stock-sum-row">
+                        {!isFranchiseAdmin && <div className="stock-sum-row">
                           <span>Warehouse</span>
                           <strong>{wh}</strong>
-                        </div>
+                        </div>}
 
                         <div className="stock-sum-row branch-selected-row">
                           <span>{selectedBranchLabel}</span>
@@ -436,13 +540,13 @@ export default function Products() {
                           ) : (
                             <div className="prod-stock-value-group">
                               <strong className={isSelectedLow ? 'low-qty' : ''}>{selectedQty}</strong>
-                              <button className="quick-edit-btn" onClick={() => startQuickEdit(p)} title="Quick edit stock">✏️</button>
+                              {!isFranchiseAdmin && <button className="quick-edit-btn" onClick={() => startQuickEdit(p)} title="Quick edit stock">✏️</button>}
                             </div>
                           )}
                         </div>
 
                         {/* Other branches */}
-                        {branches.filter((b) => b.key !== selectedBranch).map((b) => (
+                        {!isFranchiseAdmin && branches.filter((b) => b.key !== selectedBranch).map((b) => (
                           <div key={b.key} className="stock-sum-row branch-other-row">
                             <span>{b.label}</span>
                             <strong>{branchStocks[b.key] ?? 0}</strong>
@@ -455,11 +559,11 @@ export default function Products() {
 
                     {isLow && <div className="prod-low-badge">LOW</div>}
 
-                    <div className="prod-card-actions">
+                    {!isFranchiseAdmin && <div className="prod-card-actions">
                       <button className="prod-edit-btn" onClick={() => openDistribute(p)}>📤 Distribute</button>
                       <button className="prod-edit-btn" onClick={() => openEdit(p)}>✏️ Edit</button>
                       <button className="prod-delete-btn" onClick={() => handleDelete(p)}>🗑</button>
-                    </div>
+                    </div>}
                   </div>
                 );
               })}
@@ -469,7 +573,7 @@ export default function Products() {
       </main>
 
       {/* Distribute modal */}
-      {distributing && (
+      {distributing && !isFranchiseAdmin && (
         <div className="modal-backdrop" onClick={() => setDistributing(null)}>
           <div className="modal-card glass" onClick={(e) => e.stopPropagation()}>
             <h3>Distribute — {distributing.name}</h3>

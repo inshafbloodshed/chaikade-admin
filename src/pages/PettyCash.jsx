@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { supabase } from '../lib/supabase';
 import AdminSidebar from '../components/AdminSidebar';
+import { getProfile } from '../lib/auth';
 
 function toDateInput(d) {
   return d.toISOString().slice(0, 10);
@@ -15,6 +16,7 @@ export default function PettyCashAdmin() {
   const [toDate, setToDate] = useState(toDateInput(today));
 
   const [loading, setLoading] = useState(true);
+  const [profile, setProfile] = useState(null);
   const [branches, setBranches] = useState([]);              // [{key,label}]
   const [selectedBranch, setSelectedBranch] = useState('all');
 
@@ -33,8 +35,36 @@ export default function PettyCashAdmin() {
   // -------- Load --------
   const loadData = useCallback(async () => {
     setLoading(true);
+    const currentProfile = await getProfile(true);
+    const isFranchiseAdmin = currentProfile?.role === 'franchise_admin';
+    setProfile(currentProfile);
     const fromIso = new Date(fromDate + 'T00:00:00').toISOString();
     const toIso = new Date(toDate + 'T23:59:59.999').toISOString();
+
+    let cashiersQuery = supabase.from('cashiers').select('branch_type, location, name');
+    let cashQuery = supabase.from('petty_cash').select('branch_type, balance');
+    let expensesQuery = supabase
+      .from('petty_cash_expenses')
+      .select('*')
+      .eq('expense_type', 'petty_cash')
+      .gte('created_at', fromIso)
+      .lte('created_at', toIso)
+      .order('created_at', { ascending: false });
+    let reimbursementsQuery = supabase
+      .from('petty_cash_reimbursements')
+      .select('*')
+      .gte('created_at', fromIso)
+      .lte('created_at', toIso)
+      .order('created_at', { ascending: false });
+    if (isFranchiseAdmin) {
+      cashiersQuery = cashiersQuery.eq('branch_type', currentProfile.branch);
+      cashQuery = cashQuery.eq('branch_type', currentProfile.branch);
+      expensesQuery = expensesQuery.eq('branch_type', currentProfile.branch);
+      reimbursementsQuery = reimbursementsQuery.eq(
+        'branch_type',
+        currentProfile.branch
+      );
+    }
 
     const [
       { data: cashiers },
@@ -42,24 +72,16 @@ export default function PettyCashAdmin() {
       { data: exps },
       { data: reimburs },
     ] = await Promise.all([
-      supabase.from('cashiers').select('branch_type, location, name'),
-      supabase.from('petty_cash').select('branch_type, balance'),
-      supabase
-        .from('petty_cash_expenses')
-        .select('*')
-        .gte('created_at', fromIso)
-        .lte('created_at', toIso)
-        .order('created_at', { ascending: false }),
-      supabase
-        .from('petty_cash_reimbursements')
-        .select('*')
-        .gte('created_at', fromIso)
-        .lte('created_at', toIso)
-        .order('created_at', { ascending: false }),
+      cashiersQuery,
+      cashQuery,
+      expensesQuery,
+      reimbursementsQuery,
     ]);
 
     // Build branches from cashiers + petty_cash rows
-    const map = new Map([['main', 'Main Branch']]);
+    const map = isFranchiseAdmin
+      ? new Map([[currentProfile.branch, currentProfile.location || currentProfile.branch]])
+      : new Map([['main', 'Main Branch']]);
     (cashiers || []).forEach((c) => {
       const k = c.branch_type || 'main';
       if (k === 'main') return;
@@ -74,7 +96,11 @@ export default function PettyCashAdmin() {
     const branchList = Array.from(map.entries()).map(([key, label]) => ({ key, label }));
     setBranches(branchList);
     setReimburseBranch((prev) =>
-      branchList.find((b) => b.key === prev) ? prev : branchList[0]?.key || 'main'
+      isFranchiseAdmin
+        ? currentProfile.branch
+        : branchList.find((b) => b.key === prev)
+        ? prev
+        : branchList[0]?.key || 'main'
     );
 
     // Balances map
@@ -111,10 +137,15 @@ export default function PettyCashAdmin() {
     if (selectedBranch === 'all') return reimbursements;
     return reimbursements.filter((r) => (r.branch_type || 'main') === selectedBranch);
   }, [reimbursements, selectedBranch]);
+  const isFranchiseAdmin = profile?.role === 'franchise_admin';
 
   // -------- Reimburse --------
   const openReimburse = (branchKey) => {
-    setReimburseBranch(branchKey || selectedBranch === 'all' ? 'main' : selectedBranch);
+    setReimburseBranch(
+      isFranchiseAdmin
+        ? profile.branch
+        : branchKey || (selectedBranch === 'all' ? 'main' : selectedBranch)
+    );
     setReimburseAmount('');
     setReimburseNote('');
     setReimburseError('');
@@ -135,30 +166,36 @@ export default function PettyCashAdmin() {
       const newBal = current + amt;
 
       // upsert petty_cash row
-      const { data: existing } = await supabase
+      const { data: existing, error: existingError } = await supabase
         .from('petty_cash')
         .select('id')
         .eq('branch_type', reimburseBranch)
         .maybeSingle();
+      if (existingError) throw existingError;
 
       if (existing) {
-        await supabase
+        const { error: updateError } = await supabase
           .from('petty_cash')
           .update({ balance: newBal, updated_at: new Date().toISOString() })
           .eq('branch_type', reimburseBranch);
+        if (updateError) throw updateError;
       } else {
-        await supabase.from('petty_cash').insert({
+        const { error: insertError } = await supabase.from('petty_cash').insert({
           branch_type: reimburseBranch,
           balance: newBal,
         });
+        if (insertError) throw insertError;
       }
 
       // Log reimbursement
-      await supabase.from('petty_cash_reimbursements').insert({
-        branch_type: reimburseBranch,
-        amount: amt,
-        note: reimburseNote.trim(),
-      });
+      const { error: reimbursementError } = await supabase
+        .from('petty_cash_reimbursements')
+        .insert({
+          branch_type: reimburseBranch,
+          amount: amt,
+          note: reimburseNote.trim(),
+        });
+      if (reimbursementError) throw reimbursementError;
 
       setShowReimburse(false);
       await loadData();
@@ -186,28 +223,30 @@ export default function PettyCashAdmin() {
         </header>
 
         {/* Filters */}
-        <div className="filter-bar">
-          <div className="filter-group">
-            <label>From</label>
-            <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
+        {!isFranchiseAdmin && (
+          <div className="filter-bar">
+            <div className="filter-group">
+              <label>From</label>
+              <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
+            </div>
+            <div className="filter-group">
+              <label>To</label>
+              <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} />
+            </div>
+            <div className="filter-group">
+              <label>Branch</label>
+              <select value={selectedBranch} onChange={(e) => setSelectedBranch(e.target.value)}>
+                <option value="all">All Branches</option>
+                {branches.map((b) => <option key={b.key} value={b.key}>{b.label}</option>)}
+              </select>
+            </div>
+            <button className="filter-reset" onClick={() => {
+              setFromDate(toDateInput(thirtyDaysAgo));
+              setToDate(toDateInput(today));
+              setSelectedBranch('all');
+            }}>Reset</button>
           </div>
-          <div className="filter-group">
-            <label>To</label>
-            <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} />
-          </div>
-          <div className="filter-group">
-            <label>Branch</label>
-            <select value={selectedBranch} onChange={(e) => setSelectedBranch(e.target.value)}>
-              <option value="all">All Branches</option>
-              {branches.map((b) => <option key={b.key} value={b.key}>{b.label}</option>)}
-            </select>
-          </div>
-          <button className="filter-reset" onClick={() => {
-            setFromDate(toDateInput(thirtyDaysAgo));
-            setToDate(toDateInput(today));
-            setSelectedBranch('all');
-          }}>Reset</button>
-        </div>
+        )}
 
         <section className="admin-content">
           {loading ? (
@@ -234,7 +273,7 @@ export default function PettyCashAdmin() {
               </div>
 
               {/* Branch balances */}
-              <div className="section-title"><h3>Petty Cash by Branch</h3></div>
+              <div className="section-title"><h3>{isFranchiseAdmin ? 'Your Franchise Petty Cash' : 'Petty Cash by Branch'}</h3></div>
               <div className="pc-branch-grid">
                 {branches.map((b) => {
                   const bal = Number(cashBalances[b.key] || 0);
@@ -324,10 +363,12 @@ export default function PettyCashAdmin() {
             <p className="modal-sub">Add money to a branch's petty cash balance</p>
             <form onSubmit={handleReimburse} className="modal-form">
               <div className="grn-field">
-                <label>Branch</label>
-                <select value={reimburseBranch} onChange={(e) => setReimburseBranch(e.target.value)}>
-                  {branches.map((b) => <option key={b.key} value={b.key}>{b.label}</option>)}
-                </select>
+                {!isFranchiseAdmin && <>
+                  <label>Branch</label>
+                  <select value={reimburseBranch} onChange={(e) => setReimburseBranch(e.target.value)}>
+                    {branches.map((b) => <option key={b.key} value={b.key}>{b.label}</option>)}
+                  </select>
+                </>}
               </div>
               <div className="grn-field">
                 <label>Amount (Rs.)</label>

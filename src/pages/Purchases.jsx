@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import AdminSidebar from '../components/AdminSidebar';
+import { getProfile } from '../lib/auth';
 
 const CATEGORIES = ['Shorteats', 'Raw Materials'];
 const UNITS = ['pcs', 'packet', 'box', 'kg', 'g', 'l', 'ml'];
@@ -22,11 +23,12 @@ export default function Purchases() {
   const [purchases, setPurchases] = useState([]);
   const [purchaseItems, setPurchaseItems] = useState({});
   const [branches, setBranches] = useState([{ key: 'main', label: 'Main Branch' }]);
+  const [profile, setProfile] = useState(null);
 
   const [showForm, setShowForm] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const [expandedId, setExpandedId] = useState(null);
+  const [modalPurchase, setModalPurchase] = useState(null);
 
   const [form, setForm] = useState({
     supplier_name: '',
@@ -36,34 +38,76 @@ export default function Purchases() {
     notes: '',
   });
 
-  // Current single item being typed
   const [current, setCurrent] = useState(emptyRow());
-  // Items added to the GRN (ready to save)
   const [addedItems, setAddedItems] = useState([]);
-  // Which added item is loaded for editing (null = new)
   const [editingIndex, setEditingIndex] = useState(null);
-  // Prevent datalist from fighting the input value
-  const suppressAutofill = useRef(false);
 
-  const invoiceRef = useRef(null);
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const dropdownRef = useRef(null);
+  const nameInputRef = useRef(null);
+
+  // Close dropdown on outside click
+  useEffect(() => {
+    const handle = (e) => {
+      if (!dropdownRef.current) return;
+      if (!dropdownRef.current.contains(e.target)) setDropdownOpen(false);
+    };
+    document.addEventListener('mousedown', handle);
+    document.addEventListener('touchstart', handle);
+    return () => {
+      document.removeEventListener('mousedown', handle);
+      document.removeEventListener('touchstart', handle);
+    };
+  }, []);
+
+  // Lock body scroll while modal open
+  useEffect(() => {
+    document.body.style.overflow = modalPurchase ? 'hidden' : '';
+    return () => { document.body.style.overflow = ''; };
+  }, [modalPurchase]);
 
   // ---- Load data ----
   const loadData = useCallback(async () => {
+    const currentProfile = await getProfile(true);
+    setProfile(currentProfile);
+    const isFranchiseAdmin = currentProfile?.role === 'franchise_admin';
     const [
       { data: prods },
       { data: grnMemory },
       { data: purs },
-      { data: items },
       { data: cashiers },
       { data: franchiseBranches },
     ] = await Promise.all([
       supabase.from('products').select('*').order('name', { ascending: true }),
       supabase.from('grn_items').select('*').order('last_used_at', { ascending: false }),
-      supabase.from('purchases').select('*').order('created_at', { ascending: false }),
-      supabase.from('purchase_items').select('*'),
-      supabase.from('cashiers').select('branch_type, location, name'),
-      supabase.from('franchise_branches').select('branch_key, display_name').eq('active', true),
+      isFranchiseAdmin
+        ? supabase
+            .from('purchases')
+            .select('*')
+            .eq('branch_type', currentProfile.branch)
+            .order('created_at', { ascending: false })
+        : supabase.from('purchases').select('*').order('created_at', { ascending: false }),
+      isFranchiseAdmin
+        ? supabase
+            .from('cashiers')
+            .select('branch_type, location, name')
+            .eq('branch_type', currentProfile.branch)
+        : supabase.from('cashiers').select('branch_type, location, name'),
+      isFranchiseAdmin
+        ? Promise.resolve({ data: [] })
+        : supabase.from('franchise_branches').select('branch_key, display_name').eq('active', true),
     ]);
+
+    let items = [];
+    if (purs?.length) {
+      let itemsQuery = supabase.from('purchase_items').select('*');
+      if (isFranchiseAdmin) {
+        itemsQuery = itemsQuery.in('purchase_id', purs.map((purchase) => purchase.id));
+      }
+      const { data, error: itemsError } = await itemsQuery;
+      if (itemsError) throw itemsError;
+      items = data || [];
+    }
 
     setProducts(prods || []);
     setGrnItems(grnMemory || []);
@@ -77,6 +121,9 @@ export default function Purchases() {
     setPurchaseItems(grouped);
 
     const map = new Map([['main', 'Main Branch']]);
+    if (isFranchiseAdmin) {
+      map.set(currentProfile.branch, currentProfile.location || currentProfile.branch);
+    }
     (franchiseBranches || []).forEach((f) => {
       if (!map.has(f.branch_key)) map.set(f.branch_key, f.display_name);
     });
@@ -88,11 +135,9 @@ export default function Purchases() {
     setBranches(Array.from(map.entries()).map(([key, label]) => ({ key, label })));
   }, []);
 
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
+  useEffect(() => { loadData(); }, [loadData]);
 
-  // ---- Generate invoice ----
+  // ---- Invoice generator ----
   const generateInvoice = async () => {
     const { data, error: err } = await supabase.rpc('generate_invoice_no');
     if (err) return `INV-${Date.now()}`;
@@ -105,24 +150,37 @@ export default function Purchases() {
       supplier_name: '',
       invoice_no: inv,
       purchase_date: new Date().toISOString().slice(0, 10),
-      destination: 'warehouse',
+      destination:
+        profile?.role === 'franchise_admin' ? profile.branch : 'warehouse',
       notes: '',
     });
     setAddedItems([]);
     setCurrent(emptyRow());
     setEditingIndex(null);
+    setDropdownOpen(false);
     setError('');
     setShowForm(true);
   };
 
   // ---- Suggestions per category ----
-  const suggestionsFor = (category) => {
-    return grnItems
-      .filter((g) => g.category === category)
-      .map((g) => g.name);
-  };
+  const suggestions = useMemo(() => {
+    const cat = current.category;
+    const q = (current.name || '').toLowerCase().trim();
+    const fromMemory = grnItems
+      .filter((g) => g.category === cat)
+      .map((g) => ({ name: g.name, unit: g.unit, price: g.price }));
 
-  // ---- Remember a name to grn_items (create/update) ----
+    const map = new Map();
+    fromMemory.forEach((it) => {
+      const key = it.name.toLowerCase();
+      if (!map.has(key)) map.set(key, it);
+    });
+    const list = Array.from(map.values());
+    if (!q) return list;
+    return list.filter((it) => it.name.toLowerCase().includes(q));
+  }, [grnItems, current.category, current.name]);
+
+  // ---- Remember item ----
   const rememberItem = async (item) => {
     try {
       const existing = grnItems.find(
@@ -149,7 +207,6 @@ export default function Purchases() {
         });
       }
 
-      // Reload memory in the background so datalist updates immediately
       const { data } = await supabase
         .from('grn_items')
         .select('*')
@@ -160,18 +217,16 @@ export default function Purchases() {
     }
   };
 
-  // ---- Handle name input: type + auto-fill when matching memory ----
+  // ---- Name input ----
   const handleNameChange = (value) => {
-    // If user is typing → update name only, no autofill yet
     setCurrent((prev) => ({ ...prev, name: value }));
+    setDropdownOpen(true);
 
-    // Try to find an exact match on the typed value
     const match = grnItems.find(
       (g) =>
         g.category === current.category &&
         g.name.toLowerCase() === value.toLowerCase().trim()
     );
-
     if (match) {
       setCurrent((prev) => ({
         ...prev,
@@ -182,9 +237,23 @@ export default function Purchases() {
     }
   };
 
+  const handlePickSuggestion = (s) => {
+    setCurrent((prev) => ({
+      ...prev,
+      name: s.name,
+      unit: s.unit || prev.unit,
+      price: String(s.price ?? prev.price),
+    }));
+    setDropdownOpen(false);
+    setTimeout(() => {
+      const qtyInput = document.querySelector('.grn-qty-input');
+      if (qtyInput) qtyInput.focus();
+    }, 60);
+  };
+
   const lineTotal = (it) => Number(it.qty || 0) * Number(it.price || 0);
 
-  // ---- Add or update item in the list ----
+  // ---- Add/Update item ----
   const handleAddOrUpdateItem = async () => {
     if (!current.name.trim()) return setError('Product name is required');
     if (!Number(current.qty) || Number(current.qty) <= 0)
@@ -201,7 +270,6 @@ export default function Purchases() {
       price: Number(current.price),
     };
 
-    // Save to memory immediately (so it's available next time)
     await rememberItem(normalized);
 
     setAddedItems((prev) => {
@@ -213,12 +281,11 @@ export default function Purchases() {
       return [...prev, normalized];
     });
 
-    // Clear form
     setCurrent(emptyRow());
     setEditingIndex(null);
+    setDropdownOpen(false);
   };
 
-  // ---- Load added item for editing ----
   const handleEditItem = (index) => {
     const item = addedItems[index];
     if (!item) return;
@@ -231,9 +298,9 @@ export default function Purchases() {
     });
     setEditingIndex(index);
     setError('');
+    setDropdownOpen(false);
   };
 
-  // ---- Remove added item ----
   const handleRemoveItem = (index) => {
     setAddedItems((prev) => prev.filter((_, i) => i !== index));
     if (editingIndex === index) {
@@ -244,12 +311,126 @@ export default function Purchases() {
     }
   };
 
-  // ---- Totals ----
   const addedTotal = useMemo(
     () => addedItems.reduce((s, it) => s + lineTotal(it), 0),
     [addedItems]
   );
   const currentTotal = lineTotal(current);
+
+  // ---- Find or create a product (name match, case-insensitive) ----
+  const findProductByName = (name) => {
+    const lower = name.toLowerCase();
+    return products.find((p) => (p.name || '').toLowerCase() === lower) || null;
+  };
+
+  // ---- Apply stock update for one item based on destination + category ----
+  const applyStockForItem = async (item, destination) => {
+    let prod = findProductByName(item.name);
+
+    // 1) Ensure a product row exists (product catalog)
+    //    - is_raw for POS hide: Raw Materials = true, Shorteats = false
+    const isRaw = item.category === 'Raw Materials';
+
+    if (!prod) {
+      const { data: created, error: cErr } = await supabase
+        .from('products')
+        .insert({
+          branch_type: destination === 'warehouse' ? 'main' : destination,
+          name: item.name,
+          category: item.category,
+          price: item.price,
+          qty: 0,
+          min_qty: 5,
+          is_raw: isRaw,
+        })
+        .select()
+        .single();
+      if (cErr) throw cErr;
+      prod = created;
+
+      if (destination === 'warehouse') {
+        const { error: warehouseError } = await supabase
+          .from('warehouse_stock')
+          .insert({ product_id: prod.id, qty: 0 });
+        if (warehouseError) throw warehouseError;
+      }
+    } else {
+      // If the product exists but its category/is_raw differs → align it
+      const needsUpdate =
+        prod.category !== item.category || !!prod.is_raw !== isRaw;
+      if (needsUpdate) {
+        await supabase
+          .from('products')
+          .update({
+            category: item.category,
+            is_raw: isRaw,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', prod.id);
+      }
+    }
+
+    // 2) Where does the stock go?
+    if (destination === 'warehouse') {
+      // Only warehouse — no cashier change
+      const { data: wh } = await supabase
+        .from('warehouse_stock')
+        .select('id, qty')
+        .eq('product_id', prod.id)
+        .maybeSingle();
+
+      if (wh) {
+        await supabase
+          .from('warehouse_stock')
+          .update({
+            qty: Number(wh.qty) + item.qty,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', wh.id);
+      } else {
+        await supabase
+          .from('warehouse_stock')
+          .insert({ product_id: prod.id, qty: item.qty });
+      }
+    } else {
+      // Branch destination (main or any franchise)
+      const { data: bs } = await supabase
+        .from('branch_stock')
+        .select('id, qty')
+        .eq('branch_type', destination)
+        .eq('product_id', prod.id)
+        .maybeSingle();
+
+      if (bs) {
+        await supabase
+          .from('branch_stock')
+          .update({
+            qty: Number(bs.qty) + item.qty,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', bs.id);
+      } else {
+        await supabase.from('branch_stock').insert({
+          branch_type: destination,
+          product_id: prod.id,
+          qty: item.qty,
+        });
+      }
+    }
+
+    // 3) Stock movement log
+    await supabase.from('stock_movements').insert({
+      product_id: prod.id,
+      product_name: prod.name,
+      from_location: 'purchase',
+      to_location: destination,
+      qty: item.qty,
+      reason: `GRN ${form.invoice_no}`,
+      reference: form.invoice_no,
+    });
+
+    return prod.id;
+  };
 
   // ---- Save GRN ----
   const handleSave = async (e) => {
@@ -262,7 +443,10 @@ export default function Purchases() {
 
     setSaving(true);
     try {
-      const destination = form.destination || 'warehouse';
+      const destination =
+        profile?.role === 'franchise_admin'
+          ? profile.branch
+          : form.destination || 'warehouse';
 
       // 1) Purchase header
       const { data: purchase, error: pErr } = await supabase
@@ -280,76 +464,27 @@ export default function Purchases() {
         .single();
       if (pErr) throw pErr;
 
-      // 2) Purchase items
-      const itemRows = addedItems.map((it) => ({
-        purchase_id: purchase.id,
-        product_id: null,
-        item_name: it.name,
-        category: it.category,
-        unit: it.unit,
-        qty: it.qty,
-        unit_price: it.price,
-        line_total: it.qty * it.price,
-      }));
-
-      const { error: itemsErr } = await supabase.from('purchase_items').insert(itemRows);
-      if (itemsErr) throw itemsErr;
-
-      // 3) Update stock — warehouse OR branch
+      // 2) Apply each item → product exists? stock in warehouse/branch
+      const purchaseItemRows = [];
       for (const it of addedItems) {
-        const prod = products.find(
-          (p) => p.name.toLowerCase() === it.name.toLowerCase()
-        );
+        const productId = await applyStockForItem(it, destination);
 
-        if (destination === 'warehouse') {
-          if (prod) {
-            const { data: wh } = await supabase
-              .from('warehouse_stock')
-              .select('id, qty')
-              .eq('product_id', prod.id)
-              .maybeSingle();
-
-            if (wh) {
-              await supabase
-                .from('warehouse_stock')
-                .update({ qty: Number(wh.qty) + it.qty, updated_at: new Date().toISOString() })
-                .eq('id', wh.id);
-            } else {
-              await supabase.from('warehouse_stock').insert({ product_id: prod.id, qty: it.qty });
-            }
-          }
-        } else if (prod) {
-          const { data: bs } = await supabase
-            .from('branch_stock')
-            .select('id, qty')
-            .eq('branch_type', destination)
-            .eq('product_id', prod.id)
-            .maybeSingle();
-
-          if (bs) {
-            await supabase
-              .from('branch_stock')
-              .update({ qty: Number(bs.qty) + it.qty, updated_at: new Date().toISOString() })
-              .eq('id', bs.id);
-          } else {
-            await supabase.from('branch_stock').insert({
-              branch_type: destination,
-              product_id: prod.id,
-              qty: it.qty,
-            });
-          }
-        }
-
-        await supabase.from('stock_movements').insert({
-          product_id: prod?.id || null,
-          product_name: it.name,
-          from_location: 'purchase',
-          to_location: destination,
+        purchaseItemRows.push({
+          purchase_id: purchase.id,
+          product_id: productId,
+          item_name: it.name,
+          category: it.category,
+          unit: it.unit,
           qty: it.qty,
-          reason: `GRN ${form.invoice_no}`,
-          reference: form.invoice_no,
+          unit_price: it.price,
+          line_total: it.qty * it.price,
         });
       }
+
+      const { error: itemsErr } = await supabase
+        .from('purchase_items')
+        .insert(purchaseItemRows);
+      if (itemsErr) throw itemsErr;
 
       setShowForm(false);
       await loadData();
@@ -365,6 +500,7 @@ export default function Purchases() {
     if (!confirm(`Delete ${purchase.grn_number}? Stock will NOT be reversed.`)) return;
     const { error: err } = await supabase.from('purchases').delete().eq('id', purchase.id);
     if (err) return alert('Delete failed: ' + err.message);
+    setModalPurchase(null);
     await loadData();
   };
 
@@ -386,7 +522,7 @@ export default function Purchases() {
           </div>
         </header>
 
-        <section className="admin-content">
+        <section className={`admin-content ${showForm ? 'grn-form-open' : ''}`}>
           {!showForm && (
             <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
               <button className="admin-refresh-btn" onClick={openNewForm}>
@@ -395,6 +531,7 @@ export default function Purchases() {
             </div>
           )}
 
+          {/* NEW GRN FORM */}
           {showForm && (
             <div className="grn-form-mobile">
               <div className="grn-form-header glass-light">
@@ -422,7 +559,7 @@ export default function Purchases() {
                     </div>
                     <div className="grn-field">
                       <label>Invoice No (auto)</label>
-                      <input ref={invoiceRef} value={form.invoice_no} readOnly />
+                      <input value={form.invoice_no} readOnly />
                     </div>
                     <div className="grn-field">
                       <label>Purchase Date</label>
@@ -434,15 +571,24 @@ export default function Purchases() {
                     </div>
                     <div className="grn-field">
                       <label>Destination</label>
-                      <select
-                        value={form.destination}
-                        onChange={(e) => setForm({ ...form, destination: e.target.value })}
-                      >
-                        <option value="warehouse">🏢 Warehouse</option>
-                        {branches.map((b) => (
-                          <option key={b.key} value={b.key}>🏪 {b.label}</option>
-                        ))}
-                      </select>
+                      {profile?.role === 'franchise_admin' ? (
+                        <input
+                          value={destinationLabel(profile.branch)}
+                          readOnly
+                        />
+                      ) : (
+                        <select
+                          value={form.destination}
+                          onChange={(e) =>
+                            setForm({ ...form, destination: e.target.value })
+                          }
+                        >
+                          <option value="warehouse">🏢 Warehouse</option>
+                          {branches.map((b) => (
+                            <option key={b.key} value={b.key}>🏪 {b.label}</option>
+                          ))}
+                        </select>
+                      )}
                     </div>
                     <div className="grn-field">
                       <label>Notes (optional)</label>
@@ -467,6 +613,7 @@ export default function Purchases() {
                           setCurrent(emptyRow());
                           setEditingIndex(null);
                           setError('');
+                          setDropdownOpen(false);
                         }}
                       >
                         ✕ Cancel
@@ -486,6 +633,7 @@ export default function Purchases() {
                             name: '',
                             price: '',
                           });
+                          setDropdownOpen(false);
                         }}
                       >
                         {CATEGORIES.map((c) => (
@@ -494,20 +642,69 @@ export default function Purchases() {
                       </select>
                     </div>
 
-                    <div className="grn-field" style={{ gridColumn: '1 / -1' }}>
+                    <div
+                      className="grn-field grn-product-field"
+                      ref={dropdownRef}
+                      style={{ gridColumn: '1 / -1', position: 'relative' }}
+                    >
                       <label>Product Name</label>
                       <input
-                        list="grn-name-list"
+                        ref={nameInputRef}
                         value={current.name}
                         onChange={(e) => handleNameChange(e.target.value)}
-                        placeholder="Type or pick from saved list"
-                        required
+                        onFocus={() => setDropdownOpen(true)}
+                        placeholder={
+                          current.category === 'Shorteats'
+                            ? 'e.g. Chicken Roll'
+                            : 'e.g. Onion'
+                        }
+                        autoComplete="off"
                       />
-                      <datalist id="grn-name-list">
-                        {suggestionsFor(current.category).map((n) => (
-                          <option key={n} value={n} />
-                        ))}
-                      </datalist>
+
+                      {dropdownOpen && (
+                        <div className="grn-name-dropdown">
+                          {suggestions.length > 0 ? (
+                            <>
+                              <div className="grn-dropdown-head">
+                                {current.category} · {suggestions.length} saved
+                              </div>
+                              {suggestions.slice(0, 8).map((s) => (
+                                <button
+                                  key={s.name}
+                                  type="button"
+                                  className="grn-dropdown-item"
+                                  onMouseDown={(e) => e.preventDefault()}
+                                  onClick={() => handlePickSuggestion(s)}
+                                >
+                                  <div className="grn-drop-name">{s.name}</div>
+                                  <div className="grn-drop-meta">
+                                    {s.unit} · Rs. {Number(s.price).toFixed(2)}
+                                  </div>
+                                </button>
+                              ))}
+                              {suggestions.length > 8 && (
+                                <div className="grn-dropdown-more">
+                                  +{suggestions.length - 8} more — keep typing
+                                </div>
+                              )}
+                            </>
+                          ) : (
+                            <div className="grn-dropdown-empty">
+                              {current.name.trim() ? (
+                                <>
+                                  <strong>“{current.name.trim()}”</strong> isn't saved yet.
+                                  <br />
+                                  Fill unit &amp; price then tap <em>Add Item to List</em> — it will be saved.
+                                </>
+                              ) : (
+                                <>
+                                  No saved <strong>{current.category}</strong> products yet.
+                                </>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     <div className="grn-field">
@@ -525,13 +722,13 @@ export default function Purchases() {
                     <div className="grn-field">
                       <label>Qty</label>
                       <input
+                        className="grn-qty-input"
                         type="number"
                         min="0"
                         step="0.01"
                         value={current.qty}
                         onChange={(e) => setCurrent({ ...current, qty: e.target.value })}
                         placeholder="0"
-                        required
                       />
                     </div>
 
@@ -544,7 +741,6 @@ export default function Purchases() {
                         value={current.price}
                         onChange={(e) => setCurrent({ ...current, price: e.target.value })}
                         placeholder="0.00"
-                        required
                       />
                     </div>
 
@@ -563,7 +759,6 @@ export default function Purchases() {
                   </button>
                 </div>
 
-                {/* Added items */}
                 {addedItems.length > 0 && (
                   <div className="grn-added-list">
                     <div className="grn-added-title">
@@ -635,7 +830,7 @@ export default function Purchases() {
             </div>
           )}
 
-          {/* Saved list */}
+          {/* SAVED GRN LIST */}
           {!showForm && (
             <>
               {purchases.length === 0 ? (
@@ -643,98 +838,124 @@ export default function Purchases() {
                   No purchases yet — click <strong>➕ New GRN</strong>
                 </div>
               ) : (
-                <div className="grn-list">
-                  {purchases.map((p) => {
-                    const items = purchaseItems[p.id] || [];
-                    const isOpen = expandedId === p.id;
-                    return (
-                      <div
-                        key={p.id}
-                        className={`grn-card glass-light ${isOpen ? 'grn-open' : ''}`}
-                      >
-                        <div
-                          className="grn-card-header"
-                          onClick={() => setExpandedId(isOpen ? null : p.id)}
-                        >
-                          <div className="grn-card-left">
-                            <span className="grn-number">{p.grn_number}</span>
-                            <span className="grn-supplier">{p.supplier_name || '—'}</span>
-                            <span className="grn-date">{p.purchase_date}</span>
-                            <span className="grn-branch">{destinationLabel(p.branch_type)}</span>
-                          </div>
-                          <div className="grn-card-right">
-                            <span className="grn-total-badge">
-                              Rs. {Number(p.total_amount).toFixed(2)}
-                            </span>
-                            <span className="grn-chevron">{isOpen ? '▲' : '▼'}</span>
-                          </div>
+                <div className="grn-list-modern">
+                  {purchases.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      className="grn-modern-card glass-light"
+                      onClick={() => setModalPurchase(p)}
+                    >
+                      <div className="grn-modern-left">
+                        <div className="grn-modern-invoice">{p.grn_number}</div>
+                        <div className="grn-modern-supplier">{p.supplier_name || '—'}</div>
+                        <div className="grn-modern-meta">
+                          <span className="grn-modern-chip">📅 {p.purchase_date}</span>
+                          <span className="grn-modern-chip">
+                            {destinationLabel(p.branch_type)}
+                          </span>
                         </div>
-
-                        {isOpen && (
-                          <div className="grn-card-body">
-                            <div className="grn-detail-meta">
-                              <div><span>Invoice</span><strong>{p.grn_number}</strong></div>
-                              <div><span>Supplier</span><strong>{p.supplier_name || '—'}</strong></div>
-                              <div><span>Date</span><strong>{p.purchase_date}</strong></div>
-                              <div><span>Destination</span><strong>{destinationLabel(p.branch_type)}</strong></div>
-                              {p.notes && <div><span>Notes</span><strong>{p.notes}</strong></div>}
-                            </div>
-
-                            <table className="grn-items-table">
-                              <thead>
-                                <tr>
-                                  <th>Item</th>
-                                  <th>Category</th>
-                                  <th>Qty</th>
-                                  <th>Unit Price</th>
-                                  <th>Total</th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {items.map((it) => (
-                                  <tr key={it.id}>
-                                    <td>{it.item_name}</td>
-                                    <td>{it.category}</td>
-                                    <td>{it.qty} {it.unit}</td>
-                                    <td>Rs. {Number(it.unit_price).toFixed(2)}</td>
-                                    <td>Rs. {Number(it.line_total).toFixed(2)}</td>
-                                  </tr>
-                                ))}
-                              </tbody>
-                              <tfoot>
-                                <tr>
-                                  <td colSpan={4} style={{ textAlign: 'right', fontWeight: 800 }}>
-                                    Grand Total
-                                  </td>
-                                  <td style={{ fontWeight: 800, color: '#ff6b1a' }}>
-                                    Rs. {Number(p.total_amount).toFixed(2)}
-                                  </td>
-                                </tr>
-                              </tfoot>
-                            </table>
-
-                            <div className="grn-card-actions">
-                              <button
-                                className="grn-delete"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleDelete(p);
-                                }}
-                              >
-                                🗑 Delete GRN
-                              </button>
-                            </div>
-                          </div>
-                        )}
                       </div>
-                    );
-                  })}
+                      <div className="grn-modern-right">
+                        <div className="grn-modern-total">
+                          Rs. {Number(p.total_amount).toFixed(2)}
+                        </div>
+                        <div className="grn-modern-view">View →</div>
+                      </div>
+                    </button>
+                  ))}
                 </div>
               )}
             </>
           )}
         </section>
       </main>
+
+      {/* GRN DETAIL MODAL */}
+      {modalPurchase && (
+        <div
+          className="grn-modal-backdrop"
+          onClick={() => setModalPurchase(null)}
+        >
+          <div className="grn-modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="grn-modal-header">
+              <div>
+                <div className="grn-modal-eyebrow">Goods Received Note</div>
+                <h3 className="grn-modal-invoice">{modalPurchase.grn_number}</h3>
+              </div>
+              <button
+                type="button"
+                className="grn-modal-close"
+                onClick={() => setModalPurchase(null)}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="grn-modal-meta">
+              <div><span>Supplier</span><strong>{modalPurchase.supplier_name || '—'}</strong></div>
+              <div><span>Date</span><strong>{modalPurchase.purchase_date}</strong></div>
+              <div><span>Destination</span><strong>{destinationLabel(modalPurchase.branch_type)}</strong></div>
+              <div><span>Status</span><strong>{modalPurchase.status || 'received'}</strong></div>
+              {modalPurchase.notes && (
+                <div style={{ gridColumn: '1 / -1' }}>
+                  <span>Notes</span>
+                  <strong>{modalPurchase.notes}</strong>
+                </div>
+              )}
+            </div>
+
+            <div className="grn-modal-section-title">
+              Items{' '}
+              <span className="grn-modal-count">
+                {(purchaseItems[modalPurchase.id] || []).length}
+              </span>
+            </div>
+
+            <div className="grn-modal-items">
+              {(purchaseItems[modalPurchase.id] || []).map((it) => (
+                <div key={it.id} className="grn-modal-item">
+                  <div className="grn-modal-item-main">
+                    <div className="grn-modal-item-name">{it.item_name}</div>
+                    <div className="grn-modal-item-cat">{it.category}</div>
+                  </div>
+                  <div className="grn-modal-item-qty">
+                    {it.qty} {it.unit}
+                    <div className="grn-modal-item-unit">
+                      @ Rs. {Number(it.unit_price).toFixed(2)}
+                    </div>
+                  </div>
+                  <div className="grn-modal-item-total">
+                    Rs. {Number(it.line_total).toFixed(2)}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="grn-modal-total-row">
+              <span>Grand Total</span>
+              <strong>Rs. {Number(modalPurchase.total_amount).toFixed(2)}</strong>
+            </div>
+
+            <div className="grn-modal-actions">
+              <button
+                type="button"
+                className="grn-modal-btn delete"
+                onClick={() => handleDelete(modalPurchase)}
+              >
+                🗑 Delete GRN
+              </button>
+              <button
+                type="button"
+                className="grn-modal-btn done"
+                onClick={() => setModalPurchase(null)}
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

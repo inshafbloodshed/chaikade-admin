@@ -1,12 +1,11 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import AdminSidebar from '../components/AdminSidebar';
+import { getProfile } from '../lib/auth';
 
 export default function DayEndAdmin() {
-  const navigate = useNavigate();
-
   const [dayEnds, setDayEnds] = useState([]);
+  const [profile, setProfile] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
   const [loading, setLoading] = useState(true);
 
@@ -16,10 +15,16 @@ export default function DayEndAdmin() {
 
   const loadDayEnds = useCallback(async () => {
     setLoading(true);
-    const { data, error } = await supabase
+    const currentProfile = await getProfile(true);
+    setProfile(currentProfile);
+    let query = supabase
       .from('day_end')
       .select('*')
       .order('created_at', { ascending: true });
+    if (currentProfile?.role === 'franchise_admin') {
+      query = query.eq('branch_type', currentProfile.branch);
+    }
+    const { data, error } = await query;
     if (error) console.error(error.message);
     setDayEnds(data || []);
     setLoading(false);
@@ -50,11 +55,14 @@ export default function DayEndAdmin() {
     setDetail(null);
     setVerifyData(null);
 
-    const { data: de, error: deErr } = await supabase
+    let dayEndQuery = supabase
       .from('day_end')
       .select('*')
-      .eq('id', id)
-      .single();
+      .eq('id', id);
+    if (profile?.role === 'franchise_admin') {
+      dayEndQuery = dayEndQuery.eq('branch_type', profile.branch);
+    }
+    const { data: de, error: deErr } = await dayEndQuery.single();
     if (deErr) {
       console.error(deErr.message);
       setDetailLoading(false);
@@ -73,6 +81,7 @@ export default function DayEndAdmin() {
         supabase
           .from('wastage')
           .select('*')
+          .eq('branch_type', branch)
           .gte('created_at', new Date(de.day_date + 'T00:00:00').toISOString())
           .lte('created_at', new Date(de.day_date + 'T23:59:59.999').toISOString()),
       ]);
@@ -123,7 +132,7 @@ export default function DayEndAdmin() {
       comparison,
     });
     setDetailLoading(false);
-  }, []);
+  }, [profile]);
 
   const handleSelect = (id) => {
     setSelectedId(id);
@@ -151,7 +160,11 @@ export default function DayEndAdmin() {
         <header className="admin-header">
           <div>
             <h2>Day End Reports</h2>
-            <p>Submitted by cashier — sales, expenses, wastage, verification</p>
+            <p>
+              {profile?.role === 'franchise_admin'
+                ? 'Day-end submissions from your franchise cashiers'
+                : 'Submitted by cashier — sales, expenses, wastage, verification'}
+            </p>
           </div>
         </header>
 
