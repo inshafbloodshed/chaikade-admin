@@ -1,0 +1,360 @@
+.royalty-page-header {
+  gap: 16px;
+}
+
+.royalty-page-content {
+  gap: 18px;
+}
+
+.royalty-page-content .recipe-eyebrow {
+  color: #a66a37;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+}
+
+.royalty-page-content .recipe-empty {
+  margin: 0;
+  color: #836c55;
+  font-size: 13px;
+}
+
+.royalty-page-message {
+  padding: 12px 15px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+
+.royalty-page-message.error {
+  background: #fff0ed;
+  color: #a42318;
+}
+
+.royalty-page-message.success {
+  background: #edf9f0;
+  color: #24643b;
+}
+
+.royalty-period-panel,
+.royalty-branch-card,
+.royalty-submit-card,
+.royalty-history-panel {
+  padding: 20px;
+  border-radius: 16px;
+}
+
+.royalty-period-heading,
+.royalty-section-heading,
+.royalty-branch-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.royalty-period-heading h3,
+.royalty-section-heading h3,
+.royalty-branch-heading h3,
+.royalty-submit-card h3 {
+  margin-top: 5px;
+  color: #382615;
+  font-size: 18px;
+}
+
+.royalty-period-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.royalty-period-presets button,
+.royalty-secondary {
+  min-height: 36px;
+  padding: 7px 11px;
+  border: 1px solid rgba(166, 75, 11, 0.22);
+  border-radius: 9px;
+  background: #fff8f1;
+  color: #a64b0b;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.royalty-period-controls,
+.royalty-form-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(150px, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.royalty-control {
+  display: grid;
+  gap: 6px;
+  color: #795b3b;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.royalty-control input,
+.royalty-control select {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid rgba(121, 91, 59, 0.22);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.86);
+  color: #2b1d0e;
+  font: inherit;
+}
+
+.royalty-control input:focus,
+.royalty-control select:focus {
+  outline: 2px solid rgba(237, 116, 29, 0.3);
+  border-color: #ed741d;
+}
+
+.royalty-franchise-layout,
+.royalty-admin-overview {
+  display: grid;
+  gap: 18px;
+}
+
+.royalty-branch-heading {
+  align-items: center;
+}
+
+.royalty-branch-heading p,
+.royalty-submit-card p {
+  margin-top: 5px;
+  color: #836c55;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.royalty-rate {
+  padding: 8px 11px;
+  border-radius: 9px;
+  background: #fff2e4;
+  color: #a64b0b;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.royalty-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.royalty-stat-grid > div {
+  display: grid;
+  gap: 7px;
+  padding: 12px;
+  border: 1px solid rgba(121, 91, 59, 0.12);
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.5);
+}
+
+.royalty-stat-grid span {
+  color: #836c55;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.royalty-stat-grid strong {
+  color: #382615;
+  font-size: 16px;
+}
+
+.royalty-stat-grid .due strong {
+  color: #b42318;
+}
+
+.royalty-stat-grid .paid strong {
+  color: #198044;
+}
+
+.royalty-submit-card {
+  display: grid;
+  gap: 12px;
+}
+
+.royalty-form-grid {
+  margin: 0;
+}
+
+.royalty-notes {
+  grid-column: 1 / -1;
+}
+
+.royalty-inline-note {
+  margin: 0 !important;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: #fff7e8;
+  color: #80531e !important;
+}
+
+.royalty-admin-branch-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 14px;
+}
+
+.royalty-schedule-form {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(121, 91, 59, 0.13);
+}
+
+.royalty-history-panel {
+  min-width: 0;
+}
+
+.royalty-history-count {
+  color: #836c55;
+  font-size: 12px;
+}
+
+.royalty-table-wrap {
+  margin-top: 14px;
+  overflow-x: auto;
+}
+
+.royalty-table-wrap table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 12px;
+}
+
+.royalty-table-wrap th,
+.royalty-table-wrap td {
+  padding: 11px 9px;
+  border-bottom: 1px solid rgba(121, 91, 59, 0.13);
+  white-space: nowrap;
+}
+
+.royalty-table-wrap th {
+  color: #795b3b;
+  font-size: 10px;
+  text-transform: uppercase;
+}
+
+.royalty-table-wrap td {
+  color: #47321e;
+}
+
+.royalty-status {
+  display: inline-flex;
+  padding: 5px 8px;
+  border-radius: 20px;
+  background: #edf9f0;
+  color: #24643b;
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: capitalize;
+}
+
+.royalty-status.pending {
+  background: #fff7e8;
+  color: #80531e;
+}
+
+.royalty-status.rejected {
+  background: #fff0ed;
+  color: #a42318;
+}
+
+.royalty-status.settled {
+  background: #edf9f0;
+  color: #24643b;
+}
+
+.royalty-row-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.royalty-approve,
+.royalty-reject {
+  min-height: 32px;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.royalty-approve {
+  background: #edf9f0;
+  color: #24643b;
+}
+
+.royalty-reject {
+  background: #fff0ed;
+  color: #a42318;
+}
+
+.royalty-approve:disabled,
+.royalty-reject:disabled,
+.royalty-secondary:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+@media (max-width: 760px) {
+  .royalty-period-heading {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .royalty-period-controls,
+  .royalty-form-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .royalty-stat-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 520px) {
+  .royalty-period-panel,
+  .royalty-branch-card,
+  .royalty-submit-card,
+  .royalty-history-panel {
+    padding: 15px;
+  }
+
+  .royalty-period-controls,
+  .royalty-form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .royalty-notes {
+    grid-column: auto;
+  }
+
+  .royalty-branch-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .royalty-schedule-form {
+    grid-template-columns: 1fr;
+  }
+
+  .royalty-history-count {
+    display: none;
+  }
+}

@@ -2,15 +2,14 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 import AdminSidebar from '../components/AdminSidebar';
 import { getProfile } from '../lib/auth';
+import {
+  addCalendarDays,
+  getBusinessDayTimestampRange,
+  getCurrentBusinessDate,
+  isWithinBusinessDayRange,
+} from '../lib/businessDay';
 
 const PAGE_SIZE = 500;
-
-function toDateInput(d) {
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
 
 async function fetchAllRows(createQuery) {
   const rows = [];
@@ -49,9 +48,8 @@ function billTimestamp(order) {
   return order.updated_at || order.created_at;
 }
 
-function isWithinRange(order, start, end) {
-  const timestamp = new Date(billTimestamp(order)).getTime();
-  return timestamp >= new Date(start).getTime() && timestamp < new Date(end).getTime();
+function isWithinRange(order, fromDate, toDate) {
+  return isWithinBusinessDayRange(billTimestamp(order), fromDate, toDate);
 }
 
 const dashboardIconShapes = {
@@ -90,7 +88,7 @@ function DashboardIcon({ name, size = 18, className = '' }) {
 }
 
 export default function Dashboard() {
-  const [todayInput] = useState(() => toDateInput(new Date()));
+  const [todayInput] = useState(() => getCurrentBusinessDate());
   const [fromDate, setFromDate] = useState(todayInput);
   const [toDate, setToDate] = useState(todayInput);
   const [branchFilter, setBranchFilter] = useState('all');
@@ -124,11 +122,8 @@ export default function Dashboard() {
         ? currentProfile.branch
         : branchFilter;
 
-      const fromLocal = new Date(`${fromDate}T00:00:00`);
-      const toExclusiveLocal = new Date(`${toDate}T00:00:00`);
-      toExclusiveLocal.setDate(toExclusiveLocal.getDate() + 1);
-      const fromIso = fromLocal.toISOString();
-      const toExclusiveIso = toExclusiveLocal.toISOString();
+      const { startIso: fromIso, endExclusiveIso: toExclusiveIso } =
+        getBusinessDayTimestampRange(fromDate, toDate);
 
       const rangeDays = Math.round(
         (Date.UTC(
@@ -141,9 +136,12 @@ export default function Dashboard() {
           Number(fromDate.slice(8, 10))
         )) / 86400000
       ) + 1;
-      const previousStart = new Date(fromLocal);
-      previousStart.setDate(previousStart.getDate() - rangeDays);
-      const previousStartIso = previousStart.toISOString();
+      const previousEnd = addCalendarDays(fromDate, -1);
+      const previousStart = addCalendarDays(previousEnd, -(rangeDays - 1));
+      const {
+        startIso: previousStartIso,
+        endExclusiveIso: previousEndIso,
+      } = getBusinessDayTimestampRange(previousStart, previousEnd);
 
       const createOrdersQuery = (start, end) => scopeOrdersToBranch(
         supabase
@@ -200,7 +198,7 @@ export default function Dashboard() {
         branchData,
       ] = await Promise.all([
         fetchAllRows(() => createOrdersQuery(fromIso, toExclusiveIso)),
-        fetchAllRows(() => createOrdersQuery(previousStartIso, fromIso)),
+        fetchAllRows(() => createOrdersQuery(previousStartIso, previousEndIso)),
         fetchAllRows(() => supabase.from('products').select('*').order('id', { ascending: true })),
         fetchAllRows(createWastageQuery),
         fetchAllRows(createPettyCashQuery),
@@ -213,16 +211,18 @@ export default function Dashboard() {
 
       if (requestId !== loadRequestRef.current) return;
       setDashboardError('');
-      setOrders(ordersData.filter((order) => isWithinRange(order, fromIso, toExclusiveIso)).map((order) => ({
+      setOrders(ordersData.filter((order) => isWithinRange(order, fromDate, toDate)).map((order) => ({
         ...order,
         branch_type: order.branch_type || 'main',
       })));
-      setPrevOrders(prevOrdersData.filter((order) => isWithinRange(order, previousStartIso, fromIso)).map((order) => ({
+      setPrevOrders(prevOrdersData.filter((order) => isWithinRange(order, previousStart, previousEnd)).map((order) => ({
         ...order,
         branch_type: order.branch_type || 'main',
       })));
       setProducts(productsData);
-      setWastage(wastageData);
+      setWastage(wastageData.filter((item) =>
+        isWithinBusinessDayRange(item.created_at, fromDate, toDate)
+      ));
       setPettyCash(pettyCashData);
       setWarehouse(warehouseData);
       setBranchStock(branchStockData);
@@ -436,8 +436,8 @@ export default function Dashboard() {
             <h2>{profile?.role === 'franchise_admin' ? 'Franchise Dashboard' : 'Dashboard'}</h2>
             <p>
               {profile?.role === 'franchise_admin'
-                ? 'Live sales, stock, bills and petty cash for your franchise'
-                : 'Live sales, stock, bills and petty cash across your branches'}
+                ? 'Live sales, stock, bills and petty cash for your franchise · business day 3 PM–3 AM'
+                : 'Live sales, stock, bills and petty cash across your branches · business day 3 PM–3 AM'}
             </p>
           </div>
           <button className="dashboard-refresh" onClick={loadData} disabled={loading}>
@@ -448,7 +448,7 @@ export default function Dashboard() {
 
         <div className="filter-bar dashboard-filters">
           <div className="filter-group">
-            <label htmlFor="dashboard-from-date">From date</label>
+            <label htmlFor="dashboard-from-date">From business date</label>
             <input
               id="dashboard-from-date"
               type="date"
@@ -461,7 +461,7 @@ export default function Dashboard() {
             />
           </div>
           <div className="filter-group">
-            <label htmlFor="dashboard-to-date">To date</label>
+            <label htmlFor="dashboard-to-date">To business date</label>
             <input
               id="dashboard-to-date"
               type="date"
@@ -501,7 +501,7 @@ export default function Dashboard() {
               setBranchFilter('all');
             }}
           >
-            Today · All branches
+            Current business day · All branches
           </button>}
         </div>
 
@@ -525,7 +525,7 @@ export default function Dashboard() {
                 <strong>
                   {branchOptions.find((option) => option.key === activeBranch)?.label || 'All Branches'}
                 </strong>
-                <span>{fromDate === toDate ? fromDate : `${fromDate} to ${toDate}`}</span>
+                <span>{fromDate === toDate ? fromDate : `${fromDate} to ${toDate}`} · 3 PM–3 AM</span>
               </div>
 
               <div className="stat-grid">
@@ -661,7 +661,7 @@ export default function Dashboard() {
                   <div className="billing-history-heading">
                     <h3><DashboardIcon name="receipt" /> Billing History</h3>
                     <span>
-                      {fromDate === toDate ? fromDate : `${fromDate} to ${toDate}`}
+                      {fromDate === toDate ? fromDate : `${fromDate} to ${toDate}`} · 3 PM–3 AM
                       {' · '}
                       {branchOptions.find((option) => option.key === activeBranch)?.label || 'All Branches'}
                     </span>

@@ -2945,13 +2945,26 @@ body {
 
 @media (max-width: 700px) {
   .admin-header {
-    padding: 16px 16px 16px 72px !important;
+    padding: 10px 12px 10px 72px !important;
     flex-direction: column;
     align-items: flex-start;
-    gap: 8px;
+    gap: 5px;
   }
-  .admin-header h2 { font-size: 19px; }
-  .admin-header p { font-size: 12px; }
+  .admin-header h2 { font-size: 17px; line-height: 1.15; }
+  .admin-header p { font-size: 11px; line-height: 1.25; margin-top: 2px; }
+
+  .franchise-dashboard > header {
+    align-items: flex-start;
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+  .franchise-dashboard > header h1 { font-size: 20px; line-height: 1.15; }
+  .franchise-dashboard > header p { margin-top: 2px; font-size: 11px; }
+  .franchise-dashboard > header .admin-refresh-btn {
+    min-height: 36px;
+    padding: 8px 12px;
+    font-size: 12px;
+  }
 
   .filter-bar { padding: 12px 16px; gap: 10px; }
   .filter-group { flex: 1 1 45%; min-width: 0; }
@@ -3079,7 +3092,7 @@ body {
     width: 42px; height: 42px;
     border-radius: 12px;
   }
-  .admin-header { padding: 14px 14px 14px 64px !important; }
+  .admin-header { padding: 8px 10px 8px 64px !important; }
   .admin-sidebar { width: 82vw; }
   .hamburger { width: 20px; height: 14px; }
   .hamburger.open span:nth-child(1) { transform: translateY(5.75px) rotate(45deg); }

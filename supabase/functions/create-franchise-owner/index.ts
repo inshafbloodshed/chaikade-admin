@@ -32,16 +32,6 @@ const randomHex = (length = 6) => {
     .slice(0, length);
 };
 
-const generatePassword = () => {
-  const bytes = new Uint8Array(24);
-  crypto.getRandomValues(bytes);
-  const encoded = btoa(String.fromCharCode(...bytes))
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/g, '');
-  return `CK-${encoded}`;
-};
-
 const hashPassword = async (password: string) => {
   const digest = await crypto.subtle.digest(
     'SHA-256',
@@ -50,6 +40,40 @@ const hashPassword = async (password: string) => {
   return Array.from(new Uint8Array(digest), (byte) =>
     byte.toString(16).padStart(2, '0')
   ).join('');
+};
+
+const describeError = (error: unknown) => {
+  if (error instanceof Error && error.message) return error.message;
+  if (typeof error === 'string' && error.trim()) return error;
+
+  if (typeof error === 'object' && error !== null) {
+    const record = error as {
+      message?: unknown;
+      details?: unknown;
+      hint?: unknown;
+      code?: unknown;
+      msg?: unknown;
+      error_description?: unknown;
+      error?: unknown;
+    };
+    const parts = [
+      record.message,
+      record.msg,
+      record.error_description,
+      record.error,
+      record.details,
+      record.hint,
+      record.code,
+    ]
+      .filter((part): part is string => typeof part === 'string' && !!part.trim());
+    if (parts.length) return parts.join(' ');
+
+    const properties = Object.getOwnPropertyNames(error)
+      .filter((property) => property !== 'stack');
+    return `Unrecognized error object${properties.length ? ` (${properties.join(', ')})` : ''}.`;
+  }
+
+  return 'Unexpected server error.';
 };
 
 Deno.serve(async (request) => {
@@ -130,16 +154,27 @@ Deno.serve(async (request) => {
     return jsonResponse({ error: 'One or more branch fields exceed the allowed length.' }, 400);
   }
 
-  const base = slugify(displayName).slice(0, 40).replace(/-+$/g, '') || 'franchise';
-  const branchKey = `${base}-${randomHex(10)}`;
-  const username = `${base}-owner-${randomHex(10)}`;
-  const tempEmail = `${username}@chaikade.local`;
-  const tempPassword = generatePassword();
+  const phoneDigits = ownerPhone.replace(/\D/g, '');
+  if (phoneDigits.length < 9) {
+    return jsonResponse(
+      { error: 'Owner phone must contain at least 9 digits to create a temporary password.' },
+      400,
+    );
+  }
+
+  const branchBase = slugify(displayName).slice(0, 40).replace(/-+$/g, '') || 'franchise';
+  const branchKey = `${branchBase}-${randomHex(10)}`;
+  const usernameBase = slugify(ownerName).replace(/-/g, '').slice(0, 35) || 'owner';
+  const username = `${usernameBase}${phoneDigits.slice(-3)}@gmail.com`;
+  const tempEmail = username;
+  const tempPassword = phoneDigits.slice(3);
 
   let franchiseId: string | null = null;
   let authUserId: string | null = null;
+  let failedStep = 'branch record creation';
 
   try {
+    failedStep = 'branch record creation';
     const { data: franchise, error: franchiseError } = await adminClient
       .from('franchise_branches')
       .insert({
@@ -156,6 +191,7 @@ Deno.serve(async (request) => {
     if (franchiseError) throw franchiseError;
     franchiseId = franchise.id;
 
+    failedStep = 'owner auth account creation';
     const { data: authData, error: authError } =
       await adminClient.auth.admin.createUser({
         email: tempEmail,
@@ -167,6 +203,7 @@ Deno.serve(async (request) => {
     if (!authData.user) throw new Error('Supabase returned no owner account.');
     authUserId = authData.user.id;
 
+    failedStep = 'owner profile creation';
     const { error: profileError } = await adminClient.from('cashiers').insert({
       id: authUserId,
       name: ownerName,
@@ -189,6 +226,14 @@ Deno.serve(async (request) => {
     });
   } catch (error) {
     const cleanupErrors: string[] = [];
+    const errorCode = typeof error === 'object' && error !== null && 'code' in error
+      && typeof error.code === 'string'
+      ? error.code
+      : undefined;
+    console.error(`[create-franchise-owner] ${failedStep} failed`, {
+      errorType: error instanceof Error ? error.name : typeof error,
+      code: errorCode,
+    });
 
     if (authUserId) {
       const { error: deleteUserError } =
@@ -203,7 +248,7 @@ Deno.serve(async (request) => {
       if (deleteFranchiseError) cleanupErrors.push(deleteFranchiseError.message);
     }
 
-    const message = error instanceof Error ? error.message : 'Unexpected server error.';
+    const message = `Failed during ${failedStep}: ${describeError(error)}`;
     return jsonResponse(
       {
         error: cleanupErrors.length

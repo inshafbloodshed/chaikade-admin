@@ -42,6 +42,10 @@ adds branch-scoped database access for the franchise portal and cashier app.
 Cashier self-registration is limited to the main branch; franchise admins
 create branch cashiers from their portal. The cashier app accepts generated
 usernames after its updated login page is deployed.
+New franchise-owner and cashier credentials use a username formed from the
+person's name and the final three phone digits at `@gmail.com`. The temporary
+password is the phone number's digits after the first three digits; phone input
+must therefore contain at least nine digits.
 
 The migration `20261218040000_cashier_grn_material_expenses.sql` enables
 cashier GRNs and labels material expenses separately from petty-cash expenses.
@@ -54,3 +58,28 @@ The migration `20261218050000_cashier_itemized_expenses.sql` adds item
 quantities, units, and unit prices to cashier expenses. It also lets a cashier
 record multiple petty-cash items in one transaction, deduct the combined total,
 and increase branch stock for selected products.
+
+Apply `supabase/migrations/20261220010000_product_recipes.sql` to enable product
+recipes. Admins can link sellable products to raw materials in **Product Recipes**,
+configure ingredient quantities for multiple products in one batch, using an
+all-branches recipe with optional branch-specific overrides. Set each raw
+material's stock unit in Products & Stock. New sales automatically deduct recipe
+quantities from the selling branch and record the ingredient usage in stock
+movements.
+
+Apply `supabase/migrations/20261220040000_franchise_royalty_workflow.sql` to add
+franchise royalty schedules and the payment approval workflow. Admins can set a
+daily, weekly, or monthly payment frequency. Franchise admins can review sales and
+dues for business-date ranges and submit payment records; dues are marked paid
+only after an admin approves the request.
+
+Apply `supabase/migrations/20261220050000_daily_expenses_and_employees.sql` to
+enable daily employee salary and other expense records. Employee IDs are generated
+by the database. Paid daily salaries and other expenses are included in the
+Profit & Loss report; absence and leave records do not create salary expenses.
+
+The shop business day runs from 3:00 PM through 3:00 AM Sri Lanka time. The
+opening date labels the business day; timestamped daily totals include the
+3:00 PM–3:00 AM window (start inclusive, closing boundary exclusive). The migration
+`supabase/migrations/20261220080000_business_day_window.sql` applies this date
+logic to Day End records and date defaults.

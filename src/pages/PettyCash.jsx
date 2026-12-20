@@ -2,18 +2,19 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { supabase } from '../lib/supabase';
 import AdminSidebar from '../components/AdminSidebar';
 import { getProfile } from '../lib/auth';
-
-function toDateInput(d) {
-  return d.toISOString().slice(0, 10);
-}
+import {
+  addCalendarDays,
+  getBusinessDate,
+  getBusinessDayTimestampRange,
+  getCurrentBusinessDate,
+  isWithinBusinessDayRange,
+} from '../lib/businessDay';
 
 export default function PettyCashAdmin() {
-  const today = new Date();
-  const thirtyDaysAgo = new Date(today);
-  thirtyDaysAgo.setDate(today.getDate() - 30);
-
-  const [fromDate, setFromDate] = useState(toDateInput(thirtyDaysAgo));
-  const [toDate, setToDate] = useState(toDateInput(today));
+  const today = getCurrentBusinessDate();
+  const thirtyDaysAgo = addCalendarDays(today, -30);
+  const [fromDate, setFromDate] = useState(thirtyDaysAgo);
+  const [toDate, setToDate] = useState(today);
 
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState(null);
@@ -38,8 +39,8 @@ export default function PettyCashAdmin() {
     const currentProfile = await getProfile(true);
     const isFranchiseAdmin = currentProfile?.role === 'franchise_admin';
     setProfile(currentProfile);
-    const fromIso = new Date(fromDate + 'T00:00:00').toISOString();
-    const toIso = new Date(toDate + 'T23:59:59.999').toISOString();
+    const { startIso: fromIso, endExclusiveIso: toIso } =
+      getBusinessDayTimestampRange(fromDate, toDate);
 
     let cashiersQuery = supabase.from('cashiers').select('branch_type, location, name');
     let cashQuery = supabase.from('petty_cash').select('branch_type, balance');
@@ -48,13 +49,13 @@ export default function PettyCashAdmin() {
       .select('*')
       .eq('expense_type', 'petty_cash')
       .gte('created_at', fromIso)
-      .lte('created_at', toIso)
+      .lt('created_at', toIso)
       .order('created_at', { ascending: false });
     let reimbursementsQuery = supabase
       .from('petty_cash_reimbursements')
       .select('*')
       .gte('created_at', fromIso)
-      .lte('created_at', toIso)
+      .lt('created_at', toIso)
       .order('created_at', { ascending: false });
     if (isFranchiseAdmin) {
       cashiersQuery = cashiersQuery.eq('branch_type', currentProfile.branch);
@@ -92,6 +93,12 @@ export default function PettyCashAdmin() {
         map.set(c.branch_type, c.branch_type === 'main' ? 'Main Branch' : `Franchise · ${c.branch_type}`);
       }
     });
+    const businessExpenses = (exps || []).filter((expense) =>
+      isWithinBusinessDayRange(expense.created_at, fromDate, toDate)
+    );
+    const businessReimbursements = (reimburs || []).filter((reimbursement) =>
+      isWithinBusinessDayRange(reimbursement.created_at, fromDate, toDate)
+    );
 
     const branchList = Array.from(map.entries()).map(([key, label]) => ({ key, label }));
     setBranches(branchList);
@@ -112,8 +119,8 @@ export default function PettyCashAdmin() {
     });
     setCashBalances(bmap);
 
-    setExpenses(exps || []);
-    setReimbursements(reimburs || []);
+    setExpenses(businessExpenses);
+    setReimbursements(businessReimbursements);
     setLoading(false);
   }, [fromDate, toDate]);
 
@@ -215,7 +222,7 @@ export default function PettyCashAdmin() {
         <header className="admin-header">
           <div>
             <h2>Petty Cash</h2>
-            <p>Balance per branch, expenses, reimbursements</p>
+            <p>Balance per branch, expenses, and reimbursements · business day 3 PM–3 AM</p>
           </div>
           <button className="admin-refresh-btn" onClick={() => openReimburse(selectedBranch !== 'all' ? selectedBranch : 'main')}>
             💵 Reimburse
@@ -241,8 +248,8 @@ export default function PettyCashAdmin() {
               </select>
             </div>
             <button className="filter-reset" onClick={() => {
-              setFromDate(toDateInput(thirtyDaysAgo));
-              setToDate(toDateInput(today));
+              setFromDate(thirtyDaysAgo);
+              setToDate(today);
               setSelectedBranch('all');
             }}>Reset</button>
           </div>
@@ -318,7 +325,7 @@ export default function PettyCashAdmin() {
                         <div key={ex.id} className="list-row">
                           <span className="list-name">{ex.description}</span>
                           <span className="list-branch">{ex.branch_type || 'main'}</span>
-                          <span className="list-qty">{new Date(ex.created_at).toLocaleDateString()}</span>
+                          <span className="list-qty">{getBusinessDate(ex.created_at)}</span>
                           <span className="list-revenue" style={{ color: '#dc2626' }}>
                             − Rs. {Number(ex.amount).toFixed(2)}
                           </span>
@@ -340,7 +347,7 @@ export default function PettyCashAdmin() {
                         <div key={r.id} className="list-row">
                           <span className="list-name">{r.note || 'Reimbursement'}</span>
                           <span className="list-branch">{r.branch_type || 'main'}</span>
-                          <span className="list-qty">{new Date(r.created_at).toLocaleDateString()}</span>
+                          <span className="list-qty">{getBusinessDate(r.created_at)}</span>
                           <span className="list-revenue" style={{ color: '#16a34a' }}>
                             + Rs. {Number(r.amount).toFixed(2)}
                           </span>

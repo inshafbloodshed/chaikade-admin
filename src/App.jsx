@@ -10,12 +10,15 @@ import {
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
 import Products from './pages/Products';
+import ProductRecipes from './pages/ProductRecipes';
 import Purchases from './pages/Purchases';
 import PettyCash from './pages/PettyCash';
 import DayEndAdmin from './pages/DayEndAdmin';
 import Reports from './pages/Reports';
 import Branches from './pages/Branches';
 import FranchiseCashiers from './pages/FranchiseCashiers';
+import FranchiseRoyalties from './pages/FranchiseRoyalties';
+import Expenses from './pages/Expenses';
 import SetPassword from './pages/SetPassword';
 import { getProfile } from './lib/auth';
 import { supabase } from './lib/supabase';
@@ -90,7 +93,10 @@ export default function App() {
         <Route element={<RequireRole role="admin" />}>
           <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/branches" element={<Branches />} />
+          <Route path="/franchise-royalties" element={<FranchiseRoyalties />} />
           <Route path="/products" element={<Products />} />
+          <Route path="/expenses" element={<Expenses />} />
+          <Route path="/product-recipes" element={<ProductRecipes />} />
           <Route path="/purchases" element={<Purchases />} />
           <Route path="/reports" element={<Reports />} />
           <Route path="/petty-cash" element={<PettyCash />} />
@@ -100,10 +106,13 @@ export default function App() {
           <Route path="/franchise-dashboard" element={<Dashboard />} />
           <Route path="/franchise/purchases" element={<Purchases />} />
           <Route path="/franchise/products" element={<Products />} />
+          <Route path="/franchise/product-recipes" element={<ProductRecipes />} />
+          <Route path="/franchise/expenses" element={<Expenses />} />
           <Route path="/franchise/reports" element={<Reports />} />
           <Route path="/franchise/petty-cash" element={<PettyCash />} />
           <Route path="/franchise/day-end" element={<DayEndAdmin />} />
           <Route path="/franchise/cashiers" element={<FranchiseCashiers />} />
+          <Route path="/franchise/royalties" element={<FranchiseRoyalties />} />
           <Route path="/set-password" element={<SetPassword />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />

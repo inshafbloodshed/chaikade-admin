@@ -3,31 +3,32 @@ import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import AdminSidebar from '../components/AdminSidebar';
 import { getProfile } from '../lib/auth';
+import {
+  addCalendarDays,
+  getBusinessDayTimestampRange,
+  getCurrentBusinessDate,
+  isWithinBusinessDayRange,
+} from '../lib/businessDay';
 
 const DEFAULT_ROYALTY_RATE = 5; // percent fallback
 
-function toDateInput(d) {
-  return d.toISOString().slice(0, 10);
-}
-
 export default function Reports() {
   const navigate = useNavigate();
-
-  const today = new Date();
-  const thirtyDaysAgo = new Date(today);
-  thirtyDaysAgo.setDate(today.getDate() - 30);
-
-  const [fromDate, setFromDate] = useState(toDateInput(thirtyDaysAgo));
-  const [toDate, setToDate] = useState(toDateInput(today));
+  const initialBusinessDate = getCurrentBusinessDate();
+  const [fromDate, setFromDate] = useState(() => addCalendarDays(initialBusinessDate, -30));
+  const [toDate, setToDate] = useState(initialBusinessDate);
   const [branchFilter, setBranchFilter] = useState('all');
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [expenseLoadError, setExpenseLoadError] = useState('');
 
   const [orders, setOrders] = useState([]);
   const [orderItems, setOrderItems] = useState([]);
   const [purchases, setPurchases] = useState([]);
   const [purchaseItems, setPurchaseItems] = useState([]);
   const [pettyExpenses, setPettyExpenses] = useState([]);
+  const [employeeSalaries, setEmployeeSalaries] = useState([]);
+  const [otherExpenses, setOtherExpenses] = useState([]);
   const [wastage, setWastage] = useState([]);
   const [products, setProducts] = useState([]);
   const [cashiers, setCashiers] = useState([]);
@@ -42,9 +43,9 @@ export default function Reports() {
   const [royaltyForm, setRoyaltyForm] = useState({
     branch_type: '',
     amount: '',
-    payment_date: new Date().toISOString().slice(0, 10),
-    period_from: toDateInput(thirtyDaysAgo),
-    period_to: toDateInput(today),
+    payment_date: initialBusinessDate,
+    period_from: addCalendarDays(initialBusinessDate, -30),
+    period_to: initialBusinessDate,
     payment_method: 'Cash',
     reference: '',
     notes: '',
@@ -62,25 +63,36 @@ export default function Reports() {
         ? currentProfile.branch
         : branchFilter;
 
-    const fromIso = new Date(fromDate + 'T00:00:00.000Z').toISOString();
-    const toIso = new Date(toDate + 'T23:59:59.999Z').toISOString();
+    const { startIso: fromIso, endExclusiveIso: toIso } =
+      getBusinessDayTimestampRange(fromDate, toDate);
 
     let ordersQ = supabase
       .from('orders')
       .select('*, order_items(*)')
       .neq('status', 'cancelled')
       .gte('created_at', fromIso)
-      .lte('created_at', toIso);
+      .lt('created_at', toIso);
     let pettyQ = supabase
       .from('petty_cash_expenses')
       .select('*')
       .gte('created_at', fromIso)
-      .lte('created_at', toIso);
+      .lt('created_at', toIso);
     let wastageQ = supabase
       .from('wastage')
       .select('*')
       .gte('created_at', fromIso)
-      .lte('created_at', toIso);
+      .lt('created_at', toIso);
+    let employeeSalariesQ = supabase
+      .from('employee_salary_records')
+      .select('branch_type, event_date, status, amount')
+      .eq('status', 'paid')
+      .gte('event_date', fromDate)
+      .lte('event_date', toDate);
+    let otherExpensesQ = supabase
+      .from('other_expenses')
+      .select('branch_type, expense_date, amount')
+      .gte('expense_date', fromDate)
+      .lte('expense_date', toDate);
     let purchasesQ = supabase
       .from('purchases')
       .select('*, purchase_items(*)')
@@ -104,6 +116,8 @@ export default function Reports() {
         ordersQ = ordersQ.or('branch_type.eq.main,branch_type.is.null');
         pettyQ = pettyQ.or('branch_type.eq.main,branch_type.is.null');
         wastageQ = wastageQ.or('branch_type.eq.main,branch_type.is.null');
+        employeeSalariesQ = employeeSalariesQ.eq('branch_type', 'main');
+        otherExpensesQ = otherExpensesQ.eq('branch_type', 'main');
         purchasesQ = purchasesQ.or('branch_type.eq.main,branch_type.is.null');
         // Royalty only for franchise — main doesn't have dues
         royalDuesQ = royalDuesQ.eq('branch_type', 'main'); // returns none
@@ -112,6 +126,8 @@ export default function Reports() {
         ordersQ = ordersQ.eq('branch_type', scopedBranch);
         pettyQ = pettyQ.eq('branch_type', scopedBranch);
         wastageQ = wastageQ.eq('branch_type', scopedBranch);
+        employeeSalariesQ = employeeSalariesQ.eq('branch_type', scopedBranch);
+        otherExpensesQ = otherExpensesQ.eq('branch_type', scopedBranch);
         purchasesQ = purchasesQ.eq('branch_type', scopedBranch);
         royaltyQ = royaltyQ.eq('branch_type', scopedBranch);
         royalDuesQ = royalDuesQ.eq('branch_type', scopedBranch);
@@ -132,6 +148,8 @@ export default function Reports() {
       { data: ordersData },
       { data: pettyData },
       { data: wastageData },
+      { data: salaryData, error: salaryError },
+      { data: otherExpensesData, error: otherExpensesError },
       { data: purchasesData },
       { data: productsData },
       { data: cashiersData },
@@ -142,6 +160,8 @@ export default function Reports() {
       ordersQ,
       pettyQ,
       wastageQ,
+      employeeSalariesQ,
+      otherExpensesQ,
       purchasesQ,
       supabase.from('products').select('*'),
       cashiersQuery,
@@ -149,10 +169,24 @@ export default function Reports() {
       royalDuesQ,
       franchisesQuery,
     ]);
+    const businessOrders = (ordersData || []).filter((order) =>
+      isWithinBusinessDayRange(order.created_at, fromDate, toDate)
+    );
+    const businessPettyData = (pettyData || []).filter((expense) =>
+      isWithinBusinessDayRange(expense.created_at, fromDate, toDate)
+    );
+    const businessWastageData = (wastageData || []).filter((item) =>
+      isWithinBusinessDayRange(item.created_at, fromDate, toDate)
+    );
+    setExpenseLoadError(
+      salaryError || otherExpensesError
+        ? `Unable to load salary and other expenses: ${(salaryError || otherExpensesError).message}`
+        : ''
+    );
 
     // Flatten order_items
     const oi = [];
-    (ordersData || []).forEach((o) => {
+    businessOrders.forEach((o) => {
       (o.order_items || []).forEach((it) => {
         oi.push({
           ...it,
@@ -178,12 +212,14 @@ export default function Reports() {
       });
     });
 
-    setOrders(ordersData || []);
+    setOrders(businessOrders);
     setOrderItems(oi);
     setPurchases(purchasesData || []);
     setPurchaseItems(pi);
-    setPettyExpenses(pettyData || []);
-    setWastage(wastageData || []);
+    setPettyExpenses(businessPettyData);
+    setWastage(businessWastageData);
+    setEmployeeSalaries(salaryData || []);
+    setOtherExpenses(otherExpensesData || []);
     setProducts(productsData || []);
     setCashiers(cashiersData || []);
     setRoyaltyPayments(royaltyData || []);
@@ -200,7 +236,7 @@ export default function Reports() {
       if (k === 'main') return;
       if (!map.has(k)) map.set(k, `Franchise · ${c.location || c.name || k}`);
     });
-    (ordersData || []).forEach((o) => {
+    businessOrders.forEach((o) => {
       const k = o.branch_type || 'main';
       if (k === 'main') return;
       if (!map.has(k)) map.set(k, `Franchise · ${k}`);
@@ -276,9 +312,18 @@ export default function Reports() {
       (s, e) => s + Number(e.amount || 0),
       0
       );
+    const salaryTotal = employeeSalaries.reduce(
+      (sum, record) => sum + Number(record.amount || 0),
+      0
+    );
+    const otherExpenseTotal = otherExpenses.reduce(
+      (sum, expense) => sum + Number(expense.amount || 0),
+      0
+    );
 
     const grossProfit = revenue - cogs;
-    const totalExpenses = cogs + pettyTotal + materialExpenseTotal + wastageLoss;
+    const operatingExpenses = pettyTotal + materialExpenseTotal + salaryTotal + otherExpenseTotal + wastageLoss;
+    const totalExpenses = cogs + operatingExpenses;
     const netProfit = revenue - totalExpenses;
     const grossMarginPct = revenue > 0 ? (grossProfit / revenue) * 100 : 0;
     const netMarginPct = revenue > 0 ? (netProfit / revenue) * 100 : 0;
@@ -340,6 +385,9 @@ export default function Reports() {
       wastageLoss,
       pettyTotal,
       materialExpenseTotal,
+      salaryTotal,
+      otherExpenseTotal,
+      operatingExpenses,
       totalExpenses,
       grossProfit,
       netProfit,
@@ -353,7 +401,7 @@ export default function Reports() {
       orderCount: orders.length,
       itemCount: orderItems.reduce((s, i) => s + Number(i.qty || 0), 0),
     };
-  }, [orders, orderItems, wastage, pettyExpenses, purchases, productCostMap]);
+  }, [orders, orderItems, wastage, pettyExpenses, employeeSalaries, otherExpenses, purchases, productCostMap]);
 
   // ---- Royalty summary (uses royalty_dues — auto-created on Day End) ----
   const royaltySummary = useMemo(() => {
@@ -377,7 +425,9 @@ export default function Reports() {
         (s, d) => s + Number(d.royalty_amount || 0),
         0
       );
-      const paidRows = royaltyPayments.filter((p) => p.branch_type === branch);
+      const paidRows = royaltyPayments.filter(
+        (p) => p.branch_type === branch && p.status !== 'pending' && p.status !== 'rejected'
+      );
       const totalPaid = paidRows.reduce(
         (s, p) => s + Number(p.amount || 0),
         0
@@ -403,18 +453,16 @@ export default function Reports() {
   }, [royalDues, royaltyPayments, branchFilter, franchiseList]);
 
   const presetRange = (days) => {
-    const to = new Date();
-    const from = new Date();
-    from.setDate(from.getDate() - (days - 1));
-    setFromDate(toDateInput(from));
-    setToDate(toDateInput(to));
+    const to = getCurrentBusinessDate();
+    setFromDate(addCalendarDays(to, -(days - 1)));
+    setToDate(to);
   };
 
   const openRoyaltyModal = (branch) => {
     setRoyaltyForm({
       branch_type: branch,
       amount: '',
-      payment_date: new Date().toISOString().slice(0, 10),
+      payment_date: getCurrentBusinessDate(),
       period_from: fromDate,
       period_to: toDate,
       payment_method: 'Cash',
@@ -498,6 +546,7 @@ export default function Reports() {
                 : branchFilter === 'all'
                 ? 'All Branches'
                 : branchFilter}
+              {' · Business day 3 PM–3 AM'}
             </p>
           </div>
         </header>
@@ -535,7 +584,7 @@ export default function Reports() {
           </div>}
           <div className="report-presets">
             <button className="filter-reset" onClick={() => presetRange(1)}>
-              Today
+              Business day
             </button>
             <button className="filter-reset" onClick={() => presetRange(7)}>
               Last 7 Days
@@ -547,6 +596,9 @@ export default function Reports() {
         </div>
 
         <section className="admin-content">
+          {expenseLoadError && (
+            <div className="error" role="alert">{expenseLoadError}. Apply the daily expenses migration and reload the report.</div>
+          )}
           {loading ? (
             <div className="admin-placeholder">
               <span>⏳</span>
@@ -668,19 +720,20 @@ export default function Reports() {
                       <td>− Rs. {report.materialExpenseTotal.toFixed(2)}</td>
                     </tr>
                     <tr>
+                      <td>Employee Salaries</td>
+                      <td>− Rs. {report.salaryTotal.toFixed(2)}</td>
+                    </tr>
+                    <tr>
+                      <td>Other Expenses</td>
+                      <td>− Rs. {report.otherExpenseTotal.toFixed(2)}</td>
+                    </tr>
+                    <tr>
                       <td>Wastage Loss</td>
                       <td>− Rs. {report.wastageLoss.toFixed(2)}</td>
                     </tr>
                     <tr className="pl-total">
                       <td>Total Operating Expenses</td>
-                      <td>
-                        − Rs.{' '}
-                        {(
-                          report.pettyTotal +
-                          report.materialExpenseTotal +
-                          report.wastageLoss
-                        ).toFixed(2)}
-                      </td>
+                      <td>− Rs. {report.operatingExpenses.toFixed(2)}</td>
                     </tr>
                     <tr className="pl-total">
                       <td>Total Expenses (COGS + operating expenses)</td>
@@ -819,6 +872,7 @@ export default function Reports() {
                         <th>Method</th>
                         <th>Reference</th>
                         <th>Amount</th>
+                        <th>Status</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -832,6 +886,7 @@ export default function Reports() {
                           <td>{r.payment_method}</td>
                           <td>{r.reference || '—'}</td>
                           <td>Rs. {Number(r.amount).toFixed(2)}</td>
+                          <td>{r.status || 'approved'}</td>
                         </tr>
                       ))}
                     </tbody>

@@ -3,10 +3,11 @@ import { supabase } from '../lib/supabase';
 import AdminSidebar from '../components/AdminSidebar';
 import { getProfile } from '../lib/auth';
 
-const CATEGORIES = ['Snacks', 'Shorteats', 'Beverages', 'Serving Items', 'Packaging', 'Cleaning', 'Other'];
+const CATEGORIES = ['Snacks', 'Shorteats', 'Beverages', 'Serving Items', 'Packaging', 'Cleaning', 'Raw Materials', 'Other'];
+const UNITS = ['pcs', 'packet', 'box', 'kg', 'g', 'l', 'ml'];
 
 function emptyForm() {
-  return { id: null, name: '', category: 'Snacks', price: '', min_qty: '', image_url: '' };
+  return { id: null, name: '', category: 'Snacks', price: '', min_qty: '', image_url: '', unit: 'pcs' };
 }
 
 export default function Products() {
@@ -41,6 +42,18 @@ export default function Products() {
   const [distQty, setDistQty] = useState('');
   const [distSaving, setDistSaving] = useState(false);
   const [distError, setDistError] = useState('');
+
+  const categoryOptions = useMemo(
+    () => [...new Set([...CATEGORIES, ...products.map((product) => product.category).filter(Boolean)])],
+    [products]
+  );
+  const productNameOptions = useMemo(
+    () => [...new Set(products
+      .filter((product) => product.category === form.category)
+      .map((product) => product.name)
+      .filter(Boolean))],
+    [products, form.category]
+  );
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -126,6 +139,7 @@ export default function Products() {
       price: String(p.price),
       min_qty: String(p.min_qty),
       image_url: p.image_url || '',
+      unit: p.unit || 'pcs',
     });
     setError('');
     setImagePreviewOpen(false);
@@ -174,6 +188,8 @@ export default function Products() {
             price,
             min_qty: minQty,
             image_url: form.image_url || null,
+            is_raw: form.category === 'Raw Materials',
+            unit: form.unit,
             updated_at: new Date().toISOString(),
           })
           .eq('id', form.id);
@@ -189,6 +205,8 @@ export default function Products() {
             qty: 0,
             min_qty: minQty,
             image_url: form.image_url || null,
+            is_raw: form.category === 'Raw Materials',
+            unit: form.unit,
           })
           .select()
           .single();
@@ -404,13 +422,31 @@ export default function Products() {
                 <div className="prod-form-grid">
                   <div className="grn-field prod-form-field">
                     <label htmlFor="product-category">Category</label>
-                    <select id="product-category" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
-                      {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
-                    </select>
+                    <input
+                      id="product-category"
+                      list="product-category-options"
+                      value={form.category}
+                      onChange={(e) => setForm({ ...form, category: e.target.value })}
+                      placeholder="Type or choose a category"
+                      required
+                    />
+                    <datalist id="product-category-options">
+                      {categoryOptions.map((category) => <option key={category} value={category} />)}
+                    </datalist>
                   </div>
                   <div className="grn-field prod-form-field">
                     <label htmlFor="product-name">Product name <span>Required</span></label>
-                    <input id="product-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Chicken roll" required />
+                    <input
+                      id="product-name"
+                      list="product-name-options"
+                      value={form.name}
+                      onChange={(e) => setForm({ ...form, name: e.target.value })}
+                      placeholder="Type or choose a product"
+                      required
+                    />
+                    <datalist id="product-name-options">
+                      {productNameOptions.map((name) => <option key={name} value={name} />)}
+                    </datalist>
                   </div>
                   <div className="grn-field prod-form-field">
                     <label htmlFor="product-price">Selling price <span>Rs.</span></label>
@@ -421,6 +457,15 @@ export default function Products() {
                     <input id="product-min-qty" type="number" min="0" value={form.min_qty} onChange={(e) => setForm({ ...form, min_qty: e.target.value })} placeholder="0" />
                     <small>Get a low-stock alert at this quantity.</small>
                   </div>
+                  {form.category === 'Raw Materials' && (
+                    <div className="grn-field prod-form-field">
+                      <label htmlFor="product-unit">Stock unit</label>
+                      <select id="product-unit" value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })}>
+                        {UNITS.map((unit) => <option key={unit} value={unit}>{unit}</option>)}
+                      </select>
+                      <small>Recipes deduct ingredients using this unit.</small>
+                    </div>
+                  )}
                 </div>
 
                 <div className="grn-field prod-image-field">

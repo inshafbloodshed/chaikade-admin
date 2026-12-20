@@ -1,0 +1,603 @@
+.dayend-calendar-page .dayend-calendar-header {
+  align-items: flex-end;
+  gap: 24px;
+}
+
+.dayend-eyebrow {
+  display: block;
+  color: #b16a32;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.15em;
+  margin-bottom: 7px;
+}
+
+.dayend-calendar-header .dayend-eyebrow {
+  color: #fff0dc;
+}
+
+.dayend-branch-select {
+  display: flex;
+  flex: 0 0 230px;
+  flex-direction: column;
+  gap: 7px;
+  color: #674426;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.dayend-branch-select select {
+  width: 100%;
+  min-height: 46px;
+  padding: 0 38px 0 14px;
+  border: 1px solid rgba(115, 77, 42, 0.18);
+  border-radius: 13px;
+  background: #fffaf3;
+  color: #3b2b1d;
+  font: inherit;
+}
+
+.dayend-branch-select select:disabled {
+  opacity: 0.75;
+}
+
+.dayend-calendar-content {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.dayend-page-error {
+  padding: 13px 16px;
+  border: 1px solid rgba(190, 53, 38, 0.2);
+  border-radius: 12px;
+  background: #fff1ef;
+  color: #9c2c1e;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.dayend-calendar-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(300px, 0.8fr);
+  align-items: stretch;
+  gap: 20px;
+}
+
+.dayend-calendar-card,
+.dayend-date-results {
+  min-width: 0;
+  padding: 25px;
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  border-radius: 23px;
+  background:
+    radial-gradient(circle at 8% 0%, rgba(255, 193, 128, 0.18), transparent 34%),
+    rgba(255, 252, 247, 0.88);
+  box-shadow: 0 16px 42px rgba(85, 49, 18, 0.08), inset 0 1px 0 #fff;
+}
+
+.dayend-calendar-heading,
+.dayend-results-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.dayend-calendar-heading h3,
+.dayend-results-heading h3 {
+  color: #302214;
+  font-size: 21px;
+  font-weight: 900;
+  letter-spacing: -0.035em;
+  line-height: 1.25;
+}
+
+.dayend-calendar-heading p {
+  margin-top: 6px;
+  color: #8c765f;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.dayend-month-controls {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.dayend-month-controls button {
+  display: grid;
+  min-width: 38px;
+  height: 38px;
+  place-items: center;
+  border: 1px solid rgba(108, 72, 39, 0.13);
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.78);
+  color: #58371d;
+  cursor: pointer;
+  font-size: 18px;
+  font-weight: 800;
+  transition: 0.18s ease;
+}
+
+.dayend-month-controls button:hover {
+  border-color: rgba(238, 116, 44, 0.45);
+  background: #fff2e5;
+  color: #d65b1d;
+}
+
+.dayend-month-controls button:nth-child(2) {
+  padding: 0 12px;
+  font-size: 11px;
+}
+
+.dayend-calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 24px;
+}
+
+.dayend-weekday {
+  padding: 0 0 7px;
+  color: #a28a70;
+  font-size: 10px;
+  font-weight: 900;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.dayend-calendar-day {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 54px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.58);
+  color: #503b27;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 750;
+  transition: transform 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+
+.dayend-calendar-day:hover {
+  z-index: 1;
+  transform: translateY(-2px);
+  border-color: rgba(228, 115, 47, 0.24);
+  background: #fff4e8;
+}
+
+.dayend-calendar-day.outside-month {
+  background: transparent;
+  color: #c4b8aa;
+}
+
+.dayend-calendar-day.has-report {
+  background: #fff2e5;
+  color: #ad4c1c;
+}
+
+.dayend-calendar-day.today {
+  border-color: rgba(220, 102, 39, 0.55);
+}
+
+.dayend-calendar-day.selected {
+  border-color: #e9712f;
+  background: linear-gradient(145deg, #f58846, #dc5d20);
+  box-shadow: 0 7px 15px rgba(211, 91, 29, 0.23);
+  color: #fff;
+}
+
+.dayend-calendar-day i {
+  position: absolute;
+  right: 7px;
+  bottom: 6px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #e66c2c;
+}
+
+.dayend-calendar-day i:not(:empty) {
+  display: grid;
+  width: 17px;
+  height: 17px;
+  place-items: center;
+  color: #fff;
+  font-size: 9px;
+  font-style: normal;
+  font-weight: 900;
+}
+
+.dayend-calendar-day.selected i {
+  background: #fff;
+  color: #cf531c;
+}
+
+.dayend-calendar-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 19px;
+  color: #90795f;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.dayend-calendar-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.dayend-calendar-legend i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.dayend-calendar-legend .legend-report {
+  background: #e66c2c;
+}
+
+.dayend-calendar-legend .legend-today {
+  border: 1px solid #d45e25;
+}
+
+.dayend-date-results {
+  display: flex;
+  flex-direction: column;
+}
+
+.dayend-results-heading {
+  align-items: center;
+  padding-bottom: 19px;
+  border-bottom: 1px solid rgba(108, 72, 39, 0.1);
+}
+
+.dayend-results-heading h3 {
+  max-width: 260px;
+  font-size: 18px;
+}
+
+.dayend-result-count {
+  flex: 0 0 auto;
+  padding: 7px 10px;
+  border-radius: 999px;
+  background: #fff0e2;
+  color: #b95320;
+  font-size: 10px;
+  font-weight: 900;
+}
+
+.dayend-date-report-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  overflow: auto;
+  max-height: 350px;
+  padding-top: 15px;
+}
+
+.dayend-date-report {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 11px;
+  padding: 13px 11px;
+  border: 1px solid rgba(108, 72, 39, 0.1);
+  border-radius: 15px;
+  background: rgba(255, 255, 255, 0.72);
+  color: #3e2d1e;
+  cursor: pointer;
+  text-align: left;
+  transition: 0.18s ease;
+}
+
+.dayend-date-report:hover,
+.dayend-date-report.active {
+  border-color: rgba(226, 103, 42, 0.45);
+  background: #fff5eb;
+  box-shadow: 0 7px 18px rgba(105, 61, 25, 0.07);
+}
+
+.dayend-report-icon {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  place-items: center;
+  border-radius: 11px;
+  background: #fff0e1;
+  color: #d96327;
+  font-size: 16px;
+  font-weight: 900;
+}
+
+.dayend-report-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dayend-report-copy strong {
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 850;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dayend-report-copy small {
+  color: #927a62;
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.dayend-report-total {
+  flex: 0 0 auto;
+  color: #b24f1e;
+  font-size: 11px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+
+.dayend-report-arrow {
+  color: #b79b7b;
+  font-size: 20px;
+}
+
+.dayend-results-empty {
+  display: flex;
+  min-height: 220px;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 22px;
+  color: #927a62;
+  font-size: 11px;
+  text-align: center;
+}
+
+.dayend-results-empty strong {
+  color: #543c25;
+  font-size: 13px;
+}
+
+.dayend-empty-symbol {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border-radius: 15px;
+  background: #fff0e2;
+  color: #d66b31;
+  font-size: 28px;
+}
+
+.dayend-loading-dot {
+  width: 12px;
+  height: 12px;
+  border: 2px solid #efd6c3;
+  border-top-color: #e66c2c;
+  border-radius: 50%;
+  animation: dayend-spin 0.7s linear infinite;
+}
+
+.dayend-detail {
+  margin-top: 2px;
+}
+
+.dayend-modal-backdrop {
+  position: fixed;
+  z-index: 12000;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 28px;
+  background: rgba(37, 26, 17, 0.4);
+  -webkit-backdrop-filter: blur(9px);
+  backdrop-filter: blur(9px);
+  animation: dayend-backdrop-in 0.18s ease-out;
+}
+
+.dayend-report-modal {
+  display: flex;
+  width: min(980px, 100%);
+  max-height: min(92vh, 960px);
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  border-radius: 24px;
+  background: #fffaf4;
+  box-shadow: 0 30px 100px rgba(32, 20, 10, 0.34);
+  animation: dayend-modal-in 0.22s ease-out;
+}
+
+.dayend-modal-header {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: flex;
+  flex: 0 0 auto;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 22px 26px 18px;
+  border-bottom: 1px solid rgba(108, 72, 39, 0.12);
+  background: rgba(255, 250, 244, 0.96);
+}
+
+.dayend-modal-header .dayend-eyebrow {
+  margin-bottom: 5px;
+}
+
+.dayend-modal-header h2 {
+  color: #302214;
+  font-size: 21px;
+  font-weight: 900;
+}
+
+.dayend-modal-header p {
+  margin-top: 4px;
+  color: #8c765f;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.dayend-modal-close {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  place-items: center;
+  border: 1px solid rgba(108, 72, 39, 0.14);
+  border-radius: 13px;
+  background: #fff;
+  color: #63472e;
+  cursor: pointer;
+  font-size: 25px;
+  line-height: 1;
+  transition: 0.18s ease;
+}
+
+.dayend-modal-close:hover {
+  border-color: rgba(221, 100, 42, 0.35);
+  background: #fff0e2;
+  color: #c9541f;
+  transform: rotate(4deg);
+}
+
+.dayend-modal-content {
+  overflow: auto;
+  padding: 22px 26px 26px;
+  overscroll-behavior: contain;
+}
+
+.dayend-modal-content .dayend-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin: 0;
+}
+
+.dayend-modal-content .stat-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.dayend-modal-content .panel {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.dayend-modal-content .verify-table {
+  min-width: 580px;
+}
+
+@keyframes dayend-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes dayend-modal-in {
+  from { opacity: 0; transform: translateY(12px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes dayend-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (max-width: 1000px) {
+  .dayend-calendar-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .dayend-calendar-page .dayend-calendar-header {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .dayend-branch-select {
+    flex-basis: auto;
+  }
+
+  .dayend-calendar-card,
+  .dayend-date-results {
+    padding: 18px 14px;
+    border-radius: 18px;
+  }
+
+  .dayend-calendar-heading {
+    flex-direction: column;
+  }
+
+  .dayend-month-controls {
+    align-self: flex-end;
+  }
+
+  .dayend-calendar-grid {
+    gap: 4px;
+    margin-top: 18px;
+  }
+
+  .dayend-calendar-day {
+    min-height: 43px;
+    border-radius: 11px;
+    font-size: 12px;
+  }
+
+  .dayend-calendar-day i {
+    right: 5px;
+    bottom: 4px;
+    width: 5px;
+    height: 5px;
+  }
+
+  .dayend-calendar-day i:not(:empty) {
+    width: 14px;
+    height: 14px;
+    font-size: 8px;
+  }
+
+  .dayend-results-heading h3 {
+    font-size: 16px;
+  }
+
+  .dayend-report-total {
+    font-size: 10px;
+  }
+
+  .dayend-modal-backdrop {
+    padding: 10px;
+  }
+
+  .dayend-report-modal {
+    max-height: 94vh;
+    border-radius: 19px;
+  }
+
+  .dayend-modal-header {
+    padding: 17px 17px 14px;
+  }
+
+  .dayend-modal-content {
+    padding: 16px 14px 20px;
+  }
+
+  .dayend-modal-content .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

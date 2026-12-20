@@ -6,8 +6,11 @@ import { clearProfileCache, getProfile } from '../lib/auth';
 const adminItems = [
   { to: '/dashboard', label: '📊 Dashboard' },
   { to: '/branches', label: '🏪 Branches' },
+  { to: '/franchise-royalties', label: '👑 Franchise Royalties' },
   { to: '/purchases', label: '🧾 Purchases / GRN' },
   { to: '/products', label: '📦 Products & Stock' },
+  { to: '/expenses', label: '💸 Expenses' },
+  { to: '/product-recipes', label: '🥣 Product Recipes' },
   { to: '/reports', label: '📈 Reports' },
   { to: '/petty-cash', label: '💰 Petty Cash' },
   { to: '/day-end', label: '🌙 Day End' },
@@ -16,8 +19,11 @@ const adminItems = [
 
 const franchiseItems = [
   { to: '/franchise-dashboard', label: '📊 Dashboard' },
+  { to: '/franchise/royalties', label: '👑 Royalties & Dues' },
   { to: '/franchise/purchases', label: '🧾 Purchases / GRN' },
   { to: '/franchise/products', label: '📦 Products & Stock' },
+  { to: '/franchise/product-recipes', label: '🥣 Product Recipes' },
+  { to: '/franchise/expenses', label: '💸 Expenses' },
   { to: '/franchise/reports', label: '📈 Reports' },
   { to: '/franchise/petty-cash', label: '💰 Petty Cash' },
   { to: '/franchise/day-end', label: '🌙 Day End' },

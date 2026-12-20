@@ -21,24 +21,6 @@ const slugify = (value: string) =>
   value.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') ||
   'cashier';
 
-const randomHex = (length = 10) => {
-  const bytes = new Uint8Array(Math.ceil(length / 2));
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0'))
-    .join('')
-    .slice(0, length);
-};
-
-const generatePassword = () => {
-  const bytes = new Uint8Array(24);
-  crypto.getRandomValues(bytes);
-  const encoded = btoa(String.fromCharCode(...bytes))
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/g, '');
-  return `CK-${encoded}`;
-};
-
 Deno.serve(async (request) => {
   if (request.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -112,9 +94,18 @@ Deno.serve(async (request) => {
     return jsonResponse({ error: 'One or more cashier fields exceed the allowed length.' }, 400);
   }
 
-  const username = `${slugify(name).slice(0, 35)}-${randomHex()}`;
-  const email = `${username}@chaikade.local`;
-  const password = generatePassword();
+  const phoneDigits = phone.replace(/\D/g, '');
+  if (phoneDigits.length < 9) {
+    return jsonResponse(
+      { error: 'Cashier phone must contain at least 9 digits to create a temporary password.' },
+      400,
+    );
+  }
+
+  const usernameBase = slugify(name).replace(/-/g, '').slice(0, 35) || 'cashier';
+  const username = `${usernameBase}${phoneDigits.slice(-3)}@gmail.com`;
+  const email = username;
+  const password = phoneDigits.slice(3);
   let cashierId: string | null = null;
 
   try {

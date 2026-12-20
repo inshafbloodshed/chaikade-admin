@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import AdminSidebar from '../components/AdminSidebar';
 import { getProfile } from '../lib/auth';
+import { getCurrentBusinessDate } from '../lib/businessDay';
 
 const CATEGORIES = ['Shorteats', 'Raw Materials'];
 const UNITS = ['pcs', 'packet', 'box', 'kg', 'g', 'l', 'ml'];
@@ -33,7 +34,7 @@ export default function Purchases() {
   const [form, setForm] = useState({
     supplier_name: '',
     invoice_no: '',
-    purchase_date: new Date().toISOString().slice(0, 10),
+    purchase_date: getCurrentBusinessDate(),
     destination: 'warehouse',
     notes: '',
   });
@@ -149,7 +150,7 @@ export default function Purchases() {
     setForm({
       supplier_name: '',
       invoice_no: inv,
-      purchase_date: new Date().toISOString().slice(0, 10),
+      purchase_date: getCurrentBusinessDate(),
       destination:
         profile?.role === 'franchise_admin' ? profile.branch : 'warehouse',
       notes: '',

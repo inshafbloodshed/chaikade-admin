@@ -28,6 +28,9 @@ export async function createFranchiseWithOwner({
       const payload = await error.context.clone().json().catch(() => null);
       if (payload?.error) message = payload.error;
     }
+    if (message === 'Unexpected server error.') {
+      message = 'The Edge Function returned a generic server error. Check its logs for this request and verify its server configuration.';
+    }
     throw new Error(message);
   }
   if (!data?.credentials || !data?.franchise) {
