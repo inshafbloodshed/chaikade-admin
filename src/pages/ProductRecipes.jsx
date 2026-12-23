@@ -6,7 +6,7 @@ import './ProductRecipes.css';
 
 const EMPTY_INGREDIENT = { ingredient_id: '', quantity: '' };
 
-export default function ProductRecipes({ initialProductId = null, embedded = false, onClose }) {
+export default function ProductRecipes({ initialProductId = null, embedded = false, onClose, onChange }) {
   const [products, setProducts] = useState([]);
   const [profile, setProfile] = useState(null);
   const [branches, setBranches] = useState([{ key: '*', label: 'All branches' }, { key: 'main', label: 'Main Branch' }]);
@@ -207,6 +207,7 @@ export default function ProductRecipes({ initialProductId = null, embedded = fal
       }
       setNotice(`Recipes saved for ${savedProductNames.length} products · ${branches.find((branch) => branch.key === scope)?.label || scope}.`);
       await loadData();
+      await onChange?.();
     } catch (saveError) {
       const partialMessage = savedProductNames.length
         ? `Saved for ${savedProductNames.join(', ')}. `
@@ -246,6 +247,7 @@ export default function ProductRecipes({ initialProductId = null, embedded = fal
           ? `${targetProduct.name} now inherits the all-branches recipe.`
           : `Branch recipe removed for ${targetProduct.name}.`);
       await loadData();
+      await onChange?.();
     } catch (removeError) {
       setError(removeError.message || 'Unable to remove this recipe.');
     } finally {

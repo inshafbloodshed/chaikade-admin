@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 import AdminSidebar from '../components/AdminSidebar';
 import { getProfile } from '../lib/auth';
+import { recipeAvailability, recipesForBranch } from '../lib/recipeStock';
 import { getBusinessDayTimestampRange, getCurrentBusinessDate } from '../lib/businessDay';
 import './DayEndAdmin.css';
 
@@ -156,6 +157,7 @@ export default function DayEndAdmin() {
       { data: bs, error: stockError },
       { data: prods, error: productsError },
       { data: wastage, error: wastageError },
+      { data: recipes, error: recipeError },
       ] = await Promise.all([
           supabase
             .from('branch_stock')
@@ -168,9 +170,10 @@ export default function DayEndAdmin() {
             .eq('branch_type', branch)
             .gte('created_at', startIso)
             .lt('created_at', endExclusiveIso),
+          supabase.from('product_recipes').select('*'),
         ]);
       if (requestId !== detailRequest.current) return;
-      const verificationError = stockError || productsError || wastageError;
+      const verificationError = stockError || productsError || wastageError || recipeError;
       if (verificationError) {
         setLoadError(`Unable to load Day End verification details: ${verificationError.message}`);
         setDetailLoading(false);
@@ -180,6 +183,12 @@ export default function DayEndAdmin() {
       const stockByProduct = {};
       (bs || []).forEach((s) => {
         stockByProduct[s.product_id] = s.qty;
+      });
+      const branchRecipes = recipesForBranch(recipes || [], branch);
+      (prods || []).forEach((product) => {
+        if (product.is_raw) return;
+        const available = recipeAvailability(branchRecipes[String(product.id)], stockByProduct);
+        if (available !== null) stockByProduct[product.id] = available;
       });
 
       const prodByName = {};
@@ -203,15 +212,21 @@ export default function DayEndAdmin() {
 
       const manualSnapshot = de.manual_snapshot || [];
       const comparison = manualSnapshot.map((m) => {
-        const matched = findProduct(m.item_name);
-        const actualQty = matched ? (stockByProduct[matched.id] ?? 0) : null;
+        const matched = m.product_id
+          ? (prods || []).find((p) => String(p.id) === String(m.product_id))
+          : findProduct(m.item_name);
+        const captured = Object.prototype.hasOwnProperty.call(m, 'expected_qty');
+        const actualQty = captured ? Number(m.expected_qty) : matched ? Number(stockByProduct[matched.id] ?? 0) : null;
+        const cashierQty = m.qty === null || m.qty === undefined ? null : Number(m.qty);
         return {
           item_name: m.item_name,
-          cashier_qty: Number(m.qty) || 0,
+          unit: m.unit || '',
+          cashier_qty: cashierQty,
           actual_qty: actualQty,
-          diff: actualQty !== null ? (Number(m.qty) || 0) - actualQty : null,
+          diff: actualQty !== null && cashierQty !== null ? Number((cashierQty - actualQty).toFixed(3)) : null,
           product_id: matched?.id || null,
           matched_name: matched?.name || null,
+          captured,
         };
       });
 
@@ -532,7 +547,11 @@ export default function DayEndAdmin() {
                       </div>
                       <div className="stat-card glass-light">
                         <span className="stat-icon">💵</span>
-                        <span className="stat-label">Cash in Drawer</span>
+                        <span className="stat-label">
+                          {(detail.manual_snapshot || []).some((item) => Object.prototype.hasOwnProperty.call(item, 'expected_qty'))
+                            ? 'Cash sales less petty cash (excludes opening cash)'
+                            : 'Cash in Drawer'}
+                        </span>
                         <span className="stat-value">
                           Rs. {Number(detail.cash_in_drawer).toFixed(2)}
                         </span>
@@ -546,7 +565,7 @@ export default function DayEndAdmin() {
                       </div>
                       <div className="stat-card glass-light">
                         <span className="stat-icon">⚠️</span>
-                        <span className="stat-label">Wastage Qty</span>
+                        <span className="stat-label">Wastage total (mixed units)</span>
                         <span className="stat-value red">
                           {detail.total_wastage_qty}
                         </span>
@@ -589,7 +608,7 @@ export default function DayEndAdmin() {
                           {detail.wastage_snapshot.map((w, i) => (
                             <div key={i} className="list-row">
                               <span className="list-name">{w.product_name}</span>
-                              <span className="list-qty">− {w.qty}</span>
+                              <span className="list-qty">− {w.qty} {w.unit || ''}</span>
                             </div>
                           ))}
                         </div>
@@ -598,9 +617,9 @@ export default function DayEndAdmin() {
 
                     <div className="panel glass-light">
                       <div className="panel-header">
-                        <h4>📊 Manual Stock Verification</h4>
+                        <h4>📊 Remaining Stock Verification</h4>
                         <span className="panel-hint">
-                          Compare cashier's manual entry vs actual branch stock
+                          Counts are compared with stock captured at submission. Older entries use current stock.
                         </span>
                       </div>
 
@@ -610,7 +629,7 @@ export default function DayEndAdmin() {
                             <tr>
                               <th>Item</th>
                               <th>Cashier Reported</th>
-                              <th>Actual Stock</th>
+                              <th>System Stock</th>
                               <th>Difference</th>
                             </tr>
                           </thead>
@@ -625,7 +644,7 @@ export default function DayEndAdmin() {
                                 }
                               >
                                 <td>
-                                  {c.item_name}
+                                  {c.item_name} {c.unit}
                                   {c.matched_name &&
                                     c.matched_name !== c.item_name && (
                                       <span className="verify-matched">
@@ -634,14 +653,14 @@ export default function DayEndAdmin() {
                                       </span>
                                     )}
                                 </td>
-                                <td>{c.cashier_qty}</td>
+                                <td>{c.cashier_qty === null ? 'Not counted' : c.cashier_qty}</td>
                                 <td>
-                                  {c.actual_qty === null ? '—' : c.actual_qty}
+                                  {c.actual_qty === null ? '—' : c.actual_qty}{!c.captured && c.actual_qty !== null ? ' (current)' : ''}
                                 </td>
                                 <td>
                                   {c.diff === null ? (
                                     <span className="verify-note">
-                                      Not linked to a product
+                                      {c.cashier_qty === null ? 'Not counted' : 'Not linked to a product'}
                                     </span>
                                   ) : c.diff === 0 ? (
                                     <span className="verify-ok">✓ Match</span>

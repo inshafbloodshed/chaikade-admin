@@ -1,0 +1,135 @@
+:root {
+  --glass-surface: rgba(255, 253, 249, 0.78);
+  --glass-border: rgba(255, 255, 255, 0.85);
+  --glass-shadow: 0 12px 32px rgba(104, 57, 25, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+}
+
+body {
+  background:
+    radial-gradient(ellipse at 8% 0%, rgba(255, 187, 127, 0.65), transparent 40%),
+    radial-gradient(ellipse at 95% 85%, rgba(255, 161, 98, 0.38), transparent 40%),
+    linear-gradient(135deg, #fff8f1, #ffeddd 52%, #ffe1c9);
+}
+
+.admin-root {
+  width: 100%;
+  min-height: 0;
+  height: 100vh;
+  height: 100dvh;
+  grid-template-columns: 250px minmax(0, 1fr);
+}
+
+.admin-sidebar {
+  overflow-y: auto;
+  background: rgba(255, 250, 245, 0.72);
+  border-color: var(--glass-border);
+  box-shadow: 8px 0 32px rgba(104, 57, 25, 0.06);
+}
+
+.admin-header {
+  background: rgba(255, 252, 248, 0.7);
+  border-color: var(--glass-border);
+  box-shadow: 0 8px 28px rgba(104, 57, 25, 0.04);
+}
+
+.admin-main,
+.admin-content {
+  min-height: 0;
+}
+
+.admin-content {
+  background: rgba(255, 252, 248, 0.14);
+}
+
+.glass-light,
+.stat-card,
+.branch-card,
+.panel,
+.orders-table,
+.dayend-item,
+.pc-branch-card,
+.grn-card,
+.prod-form-card,
+.add-product-card,
+.products-list-card,
+.dayend-card,
+.de-detail-header,
+.petty-balance,
+.petty-form-card,
+.petty-history,
+.dayend-steps,
+.prod-card {
+  background: var(--glass-surface);
+  border-color: var(--glass-border);
+  box-shadow: var(--glass-shadow);
+}
+
+.branches-stat-card,
+.branches-tools,
+.branches-page .branch-admin-card,
+.expenses-summary-card,
+.employee-card,
+.dayend-calendar-card,
+.dayend-date-results {
+  border-color: var(--glass-border);
+  background: var(--glass-surface);
+  box-shadow: var(--glass-shadow);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+}
+
+.auth-card {
+  background: rgba(255, 253, 250, 0.88);
+  box-shadow: 0 24px 70px rgba(40, 20, 7, 0.24), inset 0 1px 0 #fff;
+}
+
+.login-container .auth-card {
+  background: rgba(255, 253, 250, 0.78);
+  backdrop-filter: blur(14px) saturate(10%);
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+}
+
+.auth-card .admin-subtitle {
+  color: #76563a;
+}
+
+.dayend-calendar-header .dayend-eyebrow {
+  color: #a65319;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid #c64e08;
+  outline-offset: 2px;
+}
+
+@media (max-width: 1024px) {
+  .admin-root {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #root input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']),
+  #root select,
+  #root textarea {
+    min-width: 0;
+    max-width: 100%;
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 700px) {
+  .auth-container {
+    min-height: 100vh;
+    min-height: 100dvh;
+    background-attachment: scroll;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-card {
+    animation: none;
+  }
+}

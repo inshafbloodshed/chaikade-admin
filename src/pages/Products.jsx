@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { supabase } from '../lib/supabase';
 import AdminSidebar from '../components/AdminSidebar';
 import { getProfile } from '../lib/auth';
+import { recipeAvailability, recipesForBranch } from '../lib/recipeStock';
 import ProductRecipes from './ProductRecipes';
 
 const UNITS = ['pcs', 'packet', 'box', 'kg', 'g', 'l', 'ml'];
@@ -15,6 +16,7 @@ export default function Products() {
   const [profile, setProfile] = useState(null);
   const [stockMap, setStockMap] = useState({});         // product_id -> { branch: qty }
   const [warehouseMap, setWarehouseMap] = useState({}); // product_id -> qty
+  const [recipeRows, setRecipeRows] = useState([]);
   const [branches, setBranches] = useState([{ key: 'main', label: 'Main Branch' }]);
 
   // Whole-page branch filter
@@ -63,7 +65,7 @@ export default function Products() {
     const currentProfile = await getProfile(true);
     const isFranchiseAdmin = currentProfile?.role === 'franchise_admin';
     setProfile(currentProfile);
-    const [{ data: prods, error: productsError }, { data: allStock }, { data: wh }, { data: cashiers }] =
+    const [{ data: prods, error: productsError }, { data: allStock, error: stockError }, { data: wh, error: warehouseError }, { data: cashiers, error: cashiersError }, { data: recipes, error: recipeError }] =
       await Promise.all([
         supabase.from('products').select('*').order('name', { ascending: true }),
         isFranchiseAdmin
@@ -78,14 +80,17 @@ export default function Products() {
         isFranchiseAdmin
           ? Promise.resolve({ data: [] })
           : supabase.from('cashiers').select('branch_type, location, name'),
+        supabase.from('product_recipes').select('*'),
       ]);
 
-    if (productsError) {
-      setLoadError(`Unable to load products: ${productsError.message}`);
+    const loadFailure = productsError || stockError || warehouseError || cashiersError || recipeError;
+    if (loadFailure) {
+      setLoadError(`Unable to load products: ${loadFailure.message}`);
       setLoading(false);
       return;
     }
     setProducts(prods || []);
+    setRecipeRows(recipes || []);
 
     // branches
     const map = isFranchiseAdmin
@@ -376,6 +381,18 @@ export default function Products() {
     return w + sumBranches;
   };
 
+  const recipeMaps = useMemo(() => Object.fromEntries(
+    branches.map((branch) => [branch.key, recipesForBranch(recipeRows, branch.key)])
+  ), [branches, recipeRows]);
+  const branchQty = (product, branch) => {
+    const rules = recipeMaps[branch]?.[String(product.id)];
+    const ingredientStock = Object.fromEntries(products.filter((p) => p.is_raw).map((p) => [
+      String(p.id), Number(stockMap[p.id]?.[branch] ?? 0),
+    ]));
+    return (product.is_raw ? null : recipeAvailability(rules, ingredientStock))
+      ?? Number(stockMap[product.id]?.[branch] ?? (!product.is_raw && branch === 'main' ? product.qty : 0) ?? 0);
+  };
+
   // Selected branch label
   const selectedBranchLabel =
     branches.find((b) => b.key === selectedBranch)?.label || selectedBranch;
@@ -421,7 +438,8 @@ export default function Products() {
                 key={recipeProductId}
                 initialProductId={recipeProductId}
                 embedded
-                onClose={() => setRecipeProductId(null)}
+                onClose={() => { setRecipeProductId(null); loadAll(); }}
+                onChange={loadAll}
               />
             </section>
           )}
@@ -596,11 +614,12 @@ export default function Products() {
             <div className="prod-grid">
               {products.map((p) => {
                 const wh = warehouseMap[p.id] ?? 0;
-                const branchStocks = stockMap[p.id] || {};
-                const selectedQty = branchStocks[selectedBranch] ?? 0;
+                const selectedRules = !p.is_raw && recipeMaps[selectedBranch]?.[String(p.id)]?.length;
+                const hasRecipe = !p.is_raw && branches.some((b) => recipeMaps[b.key]?.[String(p.id)]?.length);
+                const selectedQty = branchQty(p, selectedBranch);
                 const total = isFranchiseAdmin
                   ? selectedQty
-                  : totalStock(p.id);
+                  : hasRecipe ? branches.reduce((sum, b) => sum + branchQty(p, b.key), 0) : totalStock(p.id);
                 const isLow = total <= p.min_qty;
                 const isSelectedLow = selectedQty <= p.min_qty;
                 const editingThis = quickEdit === p.id;
@@ -617,11 +636,11 @@ export default function Products() {
 
                       <div className="prod-stock-summary">
                         <div className="stock-sum-row">
-                          <span>Total Stock</span>
+                          <span>{hasRecipe && !isFranchiseAdmin ? 'Branch availability' : 'Total Stock'}</span>
                           <strong className={isLow ? 'low-qty' : ''}>{total}</strong>
                         </div>
                         {!isFranchiseAdmin && <div className="stock-sum-row">
-                          <span>Warehouse</span>
+                          <span>{hasRecipe ? 'Warehouse (stored)' : 'Warehouse'}</span>
                           <strong>{wh}</strong>
                         </div>}
 
@@ -644,7 +663,7 @@ export default function Products() {
                           ) : (
                             <div className="prod-stock-value-group">
                               <strong className={isSelectedLow ? 'low-qty' : ''}>{selectedQty}</strong>
-                              {!isFranchiseAdmin && <button className="quick-edit-btn" onClick={() => startQuickEdit(p)} title="Quick edit stock">✏️</button>}
+                              {!isFranchiseAdmin && !selectedRules && <button className="quick-edit-btn" onClick={() => startQuickEdit(p)} title="Quick edit stock">✏️</button>}
                             </div>
                           )}
                         </div>
@@ -653,7 +672,7 @@ export default function Products() {
                         {!isFranchiseAdmin && branches.filter((b) => b.key !== selectedBranch).map((b) => (
                           <div key={b.key} className="stock-sum-row branch-other-row">
                             <span>{b.label}</span>
-                            <strong>{branchStocks[b.key] ?? 0}</strong>
+                            <strong>{branchQty(p, b.key)}</strong>
                           </div>
                         ))}
 
@@ -672,7 +691,7 @@ export default function Products() {
                         )}
                         {!isFranchiseAdmin && (
                           <>
-                            <button className="prod-edit-btn" onClick={() => openDistribute(p)}>📤 Distribute</button>
+                            {!hasRecipe && <button className="prod-edit-btn" onClick={() => openDistribute(p)}>📤 Distribute</button>}
                             <button className="prod-edit-btn" onClick={() => openEdit(p)}>✏️ Edit</button>
                             <button className="prod-delete-btn" onClick={() => handleDelete(p)}>🗑</button>
                           </>

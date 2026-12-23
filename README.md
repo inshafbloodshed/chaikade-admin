@@ -1,5 +1,19 @@
 # React + Vite
 
+## Recipe-backed stock
+
+Branch availability for a product with a recipe is the number of whole items
+that can be made from that branch's raw materials. Branch-specific recipes
+override all-branches recipes. The products page sums branch availability
+separately from stored warehouse stock; update or distribute raw materials
+instead of editing derived branch quantities.
+
+Day-end reports compare physical counts with system stock captured at
+submission. Older reports without captured stock compare against current stock.
+Recipe-product wastage deducts the recipe ingredients, not separate product
+stock. Apply `supabase/migrations/20261223030000_day_end_product_stock.sql`
+before deploying the updated cashier day-end workflow.
+
 This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
 
 Currently, two official plugins are available:

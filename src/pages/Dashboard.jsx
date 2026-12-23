@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 import AdminSidebar from '../components/AdminSidebar';
 import { getProfile } from '../lib/auth';
+import { recipeAvailability, recipesForBranch } from '../lib/recipeStock';
 import {
   addCalendarDays,
   getBusinessDayTimestampRange,
@@ -105,6 +106,7 @@ export default function Dashboard() {
   const [allBranches, setAllBranches] = useState([]);
   const [warehouse, setWarehouse] = useState([]);
   const [branchStock, setBranchStock] = useState([]);
+  const [recipeRows, setRecipeRows] = useState([]);
   const loadRequestRef = useRef(0);
 
   const loadData = useCallback(async (showLoader = true) => {
@@ -196,6 +198,7 @@ export default function Dashboard() {
         warehouseData,
         branchStockData,
         branchData,
+        recipeData,
       ] = await Promise.all([
         fetchAllRows(() => createOrdersQuery(fromIso, toExclusiveIso)),
         fetchAllRows(() => createOrdersQuery(previousStartIso, previousEndIso)),
@@ -207,6 +210,7 @@ export default function Dashboard() {
           : fetchAllRows(() => supabase.from('warehouse_stock').select('*').order('product_id', { ascending: true })),
         fetchAllRows(createBranchStockQuery),
         fetchAllRows(createBranchesQuery),
+        fetchAllRows(() => supabase.from('product_recipes').select('*').order('id', { ascending: true })),
       ]);
 
       if (requestId !== loadRequestRef.current) return;
@@ -226,6 +230,7 @@ export default function Dashboard() {
       setPettyCash(pettyCashData);
       setWarehouse(warehouseData);
       setBranchStock(branchStockData);
+      setRecipeRows(recipeData);
 
       const branchOptionsData = [{ key: 'main', label: 'Main Branch' }];
       (branchData || []).forEach((branch) => {
@@ -276,6 +281,10 @@ export default function Dashboard() {
   const activeBranch = profile?.role === 'franchise_admin'
     ? profile.branch
     : branchFilter;
+  const recipeMaps = useMemo(() => {
+    const branches = new Set(['main', ...allBranches.map((branch) => branch.key), ...branchStock.map((row) => row.branch_type || 'main')]);
+    return Object.fromEntries([...branches].map((branch) => [branch, recipesForBranch(recipeRows, branch)]));
+  }, [allBranches, branchStock, recipeRows]);
 
   // ---- Images by product name + id ----
   const imageByName = useMemo(() => {
@@ -306,16 +315,23 @@ export default function Dashboard() {
 
   // ---- Low-stock helper ----
   const stockForBranch = useCallback((pid, branch) => {
+    const product = products.find((entry) => entry.id === pid);
+    if (!product?.is_raw) {
+      const rawStock = Object.fromEntries(products.filter((entry) => entry.is_raw).map((entry) => [
+        String(entry.id), Number(branchStockMap[entry.id]?.[branch] ?? 0),
+      ]));
+      const derived = recipeAvailability(recipeMaps[branch]?.[String(pid)], rawStock);
+      if (derived !== null) return derived;
+    }
     const branchQty = branchStockMap[pid]?.[branch];
     if (branchQty !== undefined) return branchQty;
-    if (branch === 'main') {
-      const product = products.find((entry) => entry.id === pid);
+    if (branch === 'main' && !product?.is_raw) {
       return (product?.branch_type || 'main') === 'main'
         ? Number(product?.qty || 0)
         : 0;
     }
     return 0;
-  }, [branchStockMap, products]);
+  }, [branchStockMap, products, recipeMaps]);
 
   const lowStockEntries = useMemo(() => {
     const entries = [];
@@ -324,7 +340,8 @@ export default function Dashboard() {
       if (activeBranch !== 'all') {
         const branch = activeBranch;
         const branchExists = (product.branch_type || 'main') === branch
-          || branchStockMap[product.id]?.[branch] !== undefined;
+          || branchStockMap[product.id]?.[branch] !== undefined
+          || Boolean(recipeMaps[branch]?.[String(product.id)]?.length);
         const qty = stockForBranch(product.id, branch);
         if (branchExists && qty <= minimum) entries.push({ product, branch, qty });
         return;
@@ -332,13 +349,16 @@ export default function Dashboard() {
 
       const branches = new Set(Object.keys(branchStockMap[product.id] || {}));
       branches.add(product.branch_type || 'main');
+      Object.keys(recipeMaps).forEach((branch) => {
+        if (recipeMaps[branch]?.[String(product.id)]?.length) branches.add(branch);
+      });
       branches.forEach((branch) => {
         const qty = stockForBranch(product.id, branch);
         if (qty <= minimum) entries.push({ product, branch, qty });
       });
     });
     return entries.sort((a, b) => a.qty - b.qty);
-  }, [products, activeBranch, branchStockMap, stockForBranch]);
+  }, [products, activeBranch, branchStockMap, stockForBranch, recipeMaps]);
 
   // ---- Stats ----
   const stats = useMemo(() => {

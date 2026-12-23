@@ -49,6 +49,10 @@ body {
   background-attachment: fixed;
 }
 
+.login-container {
+  background-image: url('./assets/Login.png');
+}
+
 .auth-card {
   background: rgba(255, 255, 255, 0.55);
   backdrop-filter: blur(28px) saturate(200%);

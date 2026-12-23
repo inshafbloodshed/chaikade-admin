@@ -67,7 +67,7 @@ export default function Login() {
   };
 
   return (
-    <div className="auth-container">
+    <div className="auth-container login-container">
       <div className="auth-card">
         <h1 className="brand">ChaiKade</h1>
         <h2>Admin &amp; Franchise Portal</h2>
