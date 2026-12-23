@@ -21,6 +21,7 @@ export default function Reports() {
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
   const [expenseLoadError, setExpenseLoadError] = useState('');
+  const [ordersLoadError, setOrdersLoadError] = useState('');
 
   const [orders, setOrders] = useState([]);
   const [orderItems, setOrderItems] = useState([]);
@@ -70,8 +71,7 @@ export default function Reports() {
       .from('orders')
       .select('*, order_items(*)')
       .neq('status', 'cancelled')
-      .gte('created_at', fromIso)
-      .lt('created_at', toIso);
+      .or(`and(pending_takeaway.eq.false,created_at.gte.${fromIso},created_at.lt.${toIso}),and(pending_takeaway.eq.true,status.eq.completed,updated_at.gte.${fromIso},updated_at.lt.${toIso})`);
     let pettyQ = supabase
       .from('petty_cash_expenses')
       .select('*')
@@ -145,7 +145,7 @@ export default function Reports() {
     }
 
     const [
-      { data: ordersData },
+      { data: ordersData, error: ordersError },
       { data: pettyData },
       { data: wastageData },
       { data: salaryData, error: salaryError },
@@ -169,9 +169,12 @@ export default function Reports() {
       royalDuesQ,
       franchisesQuery,
     ]);
-    const businessOrders = (ordersData || []).filter((order) =>
-      isWithinBusinessDayRange(order.created_at, fromDate, toDate)
-    );
+    setOrdersLoadError(ordersError ? `Unable to load sales: ${ordersError.message}` : '');
+    const businessOrders = (ordersData || [])
+      .map((order) => order.pending_takeaway
+        ? { ...order, created_at: order.updated_at }
+        : order)
+      .filter((order) => isWithinBusinessDayRange(order.created_at, fromDate, toDate));
     const businessPettyData = (pettyData || []).filter((expense) =>
       isWithinBusinessDayRange(expense.created_at, fromDate, toDate)
     );
@@ -596,6 +599,9 @@ export default function Reports() {
         </div>
 
         <section className="admin-content">
+          {ordersLoadError && (
+            <div className="error" role="alert">{ordersLoadError}. Check the pending takeaway migration and reload the report.</div>
+          )}
           {expenseLoadError && (
             <div className="error" role="alert">{expenseLoadError}. Apply the daily expenses migration and reload the report.</div>
           )}
@@ -604,7 +610,7 @@ export default function Reports() {
               <span>⏳</span>
               <h3>Loading report…</h3>
             </div>
-          ) : (
+          ) : !ordersLoadError && (
             <>
               {/* Top summary */}
               <div className="stat-grid" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>

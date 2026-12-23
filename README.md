@@ -65,7 +65,27 @@ configure ingredient quantities for multiple products in one batch, using an
 all-branches recipe with optional branch-specific overrides. Set each raw
 material's stock unit in Products & Stock. New sales automatically deduct recipe
 quantities from the selling branch and record the ingredient usage in stock
-movements.
+movements. To edit a product directly from Products & Stock, choose **Manage raw
+materials** on its product card; the recipe editor opens with that product selected.
+
+In **Products & Stock**, select a saved category to see its existing products,
+or choose **Add a new category** and enter a new product. Categories are saved
+with products. **Purchases / GRN** lets users select only existing catalog
+categories and products; manage their names in Products & Stock.
+
+## Pending takeaway orders
+
+Apply all prerequisite migrations, including the recipe stock-deduction fix
+`supabase/migrations/20261220030000_fix_recipe_stock_deduction.sql`, then apply
+`supabase/migrations/20261223010000_pending_takeaway_orders.sql` before deploying
+the updated cashier and admin apps. Both Day End and Reports depend on the new
+database column. Test the migration and stock flows in a staging database first.
+
+In takeaway mode, **Place unpaid order** reserves stock immediately and opens an
+unpaid receipt. Use **Pending orders** beside History to select the order and
+collect payment; completing it does not deduct stock again. Unpaid orders are
+excluded from sales until settlement. If a network error leaves the result
+uncertain, check pending orders or History before retrying.
 
 Apply `supabase/migrations/20261220040000_franchise_royalty_workflow.sql` to add
 franchise royalty schedules and the payment approval workflow. Admins can set a

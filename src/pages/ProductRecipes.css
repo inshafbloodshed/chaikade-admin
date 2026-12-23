@@ -2,6 +2,16 @@
   gap: 20px;
 }
 
+.recipe-embedded {
+  overflow: hidden;
+  border: 1px solid rgba(121, 91, 59, 0.16);
+  border-radius: 18px;
+}
+
+.recipe-embedded .recipe-content {
+  overflow: visible;
+}
+
 .recipe-scope {
   display: grid;
   gap: 6px;

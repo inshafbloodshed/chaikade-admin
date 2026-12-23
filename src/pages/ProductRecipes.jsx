@@ -6,7 +6,7 @@ import './ProductRecipes.css';
 
 const EMPTY_INGREDIENT = { ingredient_id: '', quantity: '' };
 
-export default function ProductRecipes() {
+export default function ProductRecipes({ initialProductId = null, embedded = false, onClose }) {
   const [products, setProducts] = useState([]);
   const [profile, setProfile] = useState(null);
   const [branches, setBranches] = useState([{ key: '*', label: 'All branches' }, { key: 'main', label: 'Main Branch' }]);
@@ -14,7 +14,9 @@ export default function ProductRecipes() {
   const [usage, setUsage] = useState([]);
   const [branchLabels, setBranchLabels] = useState({ main: 'Main Branch' });
   const [scope, setScope] = useState('*');
-  const [selectedProductIds, setSelectedProductIds] = useState([]);
+  const [selectedProductIds, setSelectedProductIds] = useState(
+    () => initialProductId ? [initialProductId] : []
+  );
   const [productToAdd, setProductToAdd] = useState('');
   const [drafts, setDrafts] = useState({});
   const [activeTab, setActiveTab] = useState('recipes');
@@ -257,9 +259,9 @@ export default function ProductRecipes() {
     : usage.filter((movement) => movement.from_location === scope);
 
   return (
-    <div className="admin-root">
-      <AdminSidebar />
-      <main className="admin-main">
+    <div className={embedded ? 'recipe-embedded' : 'admin-root'}>
+      {!embedded && <AdminSidebar />}
+      <main className={embedded ? 'recipe-embedded-main' : 'admin-main'}>
         <header className="admin-header recipe-header">
           <div>
             <h2>Product recipes</h2>
@@ -283,6 +285,11 @@ export default function ProductRecipes() {
                 ))}
               </select>
             </label>
+          )}
+          {embedded && (
+            <button type="button" className="recipe-secondary" onClick={onClose} disabled={saving}>
+              Close
+            </button>
           )}
         </header>
 

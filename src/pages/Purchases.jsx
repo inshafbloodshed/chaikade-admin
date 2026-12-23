@@ -1,15 +1,14 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { supabase } from '../lib/supabase';
 import AdminSidebar from '../components/AdminSidebar';
 import { getProfile } from '../lib/auth';
 import { getCurrentBusinessDate } from '../lib/businessDay';
 
-const CATEGORIES = ['Shorteats', 'Raw Materials'];
 const UNITS = ['pcs', 'packet', 'box', 'kg', 'g', 'l', 'ml'];
 
 const emptyRow = () => ({
-  category: 'Shorteats',
+  category: '',
+  productId: '',
   name: '',
   unit: 'pcs',
   qty: '',
@@ -17,8 +16,6 @@ const emptyRow = () => ({
 });
 
 export default function Purchases() {
-  const navigate = useNavigate();
-
   const [products, setProducts] = useState([]);
   const [grnItems, setGrnItems] = useState([]);
   const [purchases, setPurchases] = useState([]);
@@ -28,6 +25,7 @@ export default function Purchases() {
 
   const [showForm, setShowForm] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [addingItem, setAddingItem] = useState(false);
   const [error, setError] = useState('');
   const [modalPurchase, setModalPurchase] = useState(null);
 
@@ -43,24 +41,6 @@ export default function Purchases() {
   const [addedItems, setAddedItems] = useState([]);
   const [editingIndex, setEditingIndex] = useState(null);
 
-  const [dropdownOpen, setDropdownOpen] = useState(false);
-  const dropdownRef = useRef(null);
-  const nameInputRef = useRef(null);
-
-  // Close dropdown on outside click
-  useEffect(() => {
-    const handle = (e) => {
-      if (!dropdownRef.current) return;
-      if (!dropdownRef.current.contains(e.target)) setDropdownOpen(false);
-    };
-    document.addEventListener('mousedown', handle);
-    document.addEventListener('touchstart', handle);
-    return () => {
-      document.removeEventListener('mousedown', handle);
-      document.removeEventListener('touchstart', handle);
-    };
-  }, []);
-
   // Lock body scroll while modal open
   useEffect(() => {
     document.body.style.overflow = modalPurchase ? 'hidden' : '';
@@ -73,11 +53,11 @@ export default function Purchases() {
     setProfile(currentProfile);
     const isFranchiseAdmin = currentProfile?.role === 'franchise_admin';
     const [
-      { data: prods },
-      { data: grnMemory },
-      { data: purs },
-      { data: cashiers },
-      { data: franchiseBranches },
+      { data: prods, error: productsError },
+      { data: grnMemory, error: memoryError },
+      { data: purs, error: purchasesError },
+      { data: cashiers, error: cashiersError },
+      { data: franchiseBranches, error: branchesError },
     ] = await Promise.all([
       supabase.from('products').select('*').order('name', { ascending: true }),
       supabase.from('grn_items').select('*').order('last_used_at', { ascending: false }),
@@ -98,6 +78,8 @@ export default function Purchases() {
         ? Promise.resolve({ data: [] })
         : supabase.from('franchise_branches').select('branch_key, display_name').eq('active', true),
     ]);
+    const loadError = productsError || memoryError || purchasesError || cashiersError || branchesError;
+    if (loadError) throw loadError;
 
     let items = [];
     if (purs?.length) {
@@ -136,7 +118,9 @@ export default function Purchases() {
     setBranches(Array.from(map.entries()).map(([key, label]) => ({ key, label })));
   }, []);
 
-  useEffect(() => { loadData(); }, [loadData]);
+  useEffect(() => {
+    loadData().catch((loadError) => setError(`Unable to load purchases: ${loadError.message}`));
+  }, [loadData]);
 
   // ---- Invoice generator ----
   const generateInvoice = async () => {
@@ -146,6 +130,13 @@ export default function Purchases() {
   };
 
   const openNewForm = async () => {
+    setError('');
+    try {
+      await loadData();
+    } catch (loadError) {
+      setError(`Unable to load products: ${loadError.message}`);
+      return;
+    }
     const inv = await generateInvoice();
     setForm({
       supplier_name: '',
@@ -158,133 +149,96 @@ export default function Purchases() {
     setAddedItems([]);
     setCurrent(emptyRow());
     setEditingIndex(null);
-    setDropdownOpen(false);
     setError('');
     setShowForm(true);
   };
 
-  // ---- Suggestions per category ----
-  const suggestions = useMemo(() => {
-    const cat = current.category;
-    const q = (current.name || '').toLowerCase().trim();
-    const fromMemory = grnItems
-      .filter((g) => g.category === cat)
-      .map((g) => ({ name: g.name, unit: g.unit, price: g.price }));
+  const categories = useMemo(
+    () => [...new Set(products.map((product) => product.category?.trim()).filter(Boolean))]
+      .sort((a, b) => a.localeCompare(b)),
+    [products]
+  );
+  const categoryProducts = useMemo(
+    () => products.filter((product) => product.category?.trim() === current.category),
+    [products, current.category]
+  );
 
-    const map = new Map();
-    fromMemory.forEach((it) => {
-      const key = it.name.toLowerCase();
-      if (!map.has(key)) map.set(key, it);
-    });
-    const list = Array.from(map.values());
-    if (!q) return list;
-    return list.filter((it) => it.name.toLowerCase().includes(q));
-  }, [grnItems, current.category, current.name]);
-
-  // ---- Remember item ----
-  const rememberItem = async (item) => {
-    try {
-      const existing = grnItems.find(
-        (g) =>
-          g.category === item.category &&
-          g.name.toLowerCase() === item.name.toLowerCase()
-      );
-
-      if (existing) {
-        await supabase
-          .from('grn_items')
-          .update({
-            unit: item.unit,
-            price: item.price,
-            last_used_at: new Date().toISOString(),
-          })
-          .eq('id', existing.id);
-      } else {
-        await supabase.from('grn_items').insert({
-          category: item.category,
-          name: item.name,
-          unit: item.unit,
-          price: item.price,
-        });
-      }
-
-      const { data } = await supabase
-        .from('grn_items')
-        .select('*')
-        .order('last_used_at', { ascending: false });
-      setGrnItems(data || []);
-    } catch (err) {
-      console.error('rememberItem failed:', err);
-    }
-  };
-
-  // ---- Name input ----
-  const handleNameChange = (value) => {
-    setCurrent((prev) => ({ ...prev, name: value }));
-    setDropdownOpen(true);
-
-    const match = grnItems.find(
-      (g) =>
-        g.category === current.category &&
-        g.name.toLowerCase() === value.toLowerCase().trim()
-    );
-    if (match) {
-      setCurrent((prev) => ({
-        ...prev,
-        name: value,
-        unit: match.unit || prev.unit,
-        price: String(match.price ?? prev.price),
-      }));
-    }
-  };
-
-  const handlePickSuggestion = (s) => {
-    setCurrent((prev) => ({
-      ...prev,
-      name: s.name,
-      unit: s.unit || prev.unit,
-      price: String(s.price ?? prev.price),
+  const handleProductChange = (productId) => {
+    const product = categoryProducts.find((item) => String(item.id) === productId);
+    const remembered = product && grnItems.find((item) => (
+      item.category === product.category && item.name?.trim().toLowerCase() === product.name?.trim().toLowerCase()
+    ));
+    setCurrent((previous) => ({
+      ...previous,
+      productId,
+      name: product?.name || '',
+      unit: remembered?.unit || product?.unit || 'pcs',
+      price: remembered?.price != null ? String(remembered.price) : '',
     }));
-    setDropdownOpen(false);
-    setTimeout(() => {
-      const qtyInput = document.querySelector('.grn-qty-input');
-      if (qtyInput) qtyInput.focus();
-    }, 60);
   };
 
   const lineTotal = (it) => Number(it.qty || 0) * Number(it.price || 0);
 
   // ---- Add/Update item ----
   const handleAddOrUpdateItem = async () => {
-    if (!current.name.trim()) return setError('Product name is required');
-    if (!Number(current.qty) || Number(current.qty) <= 0)
+    const product = categoryProducts.find((item) => String(item.id) === current.productId);
+    if (!product) return setError('Select a product from the catalog');
+    if (!Number.isFinite(Number(current.qty)) || Number(current.qty) <= 0)
       return setError('Enter a valid quantity');
-    if (Number(current.price) < 0) return setError('Enter a valid price');
+    if (current.price === '' || !Number.isFinite(Number(current.price)) || Number(current.price) < 0)
+      return setError('Enter a valid price');
 
     setError('');
 
     const normalized = {
       category: current.category,
-      name: current.name.trim(),
+      productId: product.id,
+      name: product.name,
       unit: current.unit,
       qty: Number(current.qty),
       price: Number(current.price),
     };
 
-    await rememberItem(normalized);
+    setAddingItem(true);
+    try {
+      const existing = grnItems.find((item) => (
+        item.category === normalized.category
+        && item.name?.trim().toLowerCase() === normalized.name.trim().toLowerCase()
+      ));
+      const { error: memoryError } = existing
+        ? await supabase.from('grn_items').update({
+          unit: normalized.unit,
+          price: normalized.price,
+          last_used_at: new Date().toISOString(),
+        }).eq('id', existing.id)
+        : await supabase.from('grn_items').insert({
+          category: normalized.category,
+          name: normalized.name,
+          unit: normalized.unit,
+          price: normalized.price,
+        });
+      if (memoryError) throw memoryError;
+      const { data: refreshed, error: refreshError } = await supabase
+        .from('grn_items').select('*').order('last_used_at', { ascending: false });
+      if (refreshError) throw refreshError;
+      setGrnItems(refreshed || []);
 
-    setAddedItems((prev) => {
-      if (editingIndex !== null) {
-        const copy = [...prev];
-        copy[editingIndex] = normalized;
-        return copy;
-      }
-      return [...prev, normalized];
-    });
+      setAddedItems((prev) => {
+        if (editingIndex !== null) {
+          const copy = [...prev];
+          copy[editingIndex] = normalized;
+          return copy;
+        }
+        return [...prev, normalized];
+      });
 
-    setCurrent(emptyRow());
-    setEditingIndex(null);
-    setDropdownOpen(false);
+      setCurrent(emptyRow());
+      setEditingIndex(null);
+    } catch (memoryError) {
+      setError(`Unable to add item: ${memoryError.message}`);
+    } finally {
+      setAddingItem(false);
+    }
   };
 
   const handleEditItem = (index) => {
@@ -292,6 +246,7 @@ export default function Purchases() {
     if (!item) return;
     setCurrent({
       category: item.category,
+      productId: String(item.productId),
       name: item.name,
       unit: item.unit,
       qty: String(item.qty),
@@ -299,7 +254,6 @@ export default function Purchases() {
     });
     setEditingIndex(index);
     setError('');
-    setDropdownOpen(false);
   };
 
   const handleRemoveItem = (index) => {
@@ -318,109 +272,65 @@ export default function Purchases() {
   );
   const currentTotal = lineTotal(current);
 
-  // ---- Find or create a product (name match, case-insensitive) ----
-  const findProductByName = (name) => {
-    const lower = name.toLowerCase();
-    return products.find((p) => (p.name || '').toLowerCase() === lower) || null;
-  };
-
-  // ---- Apply stock update for one item based on destination + category ----
+  // ---- Apply stock update for the selected catalog product ----
   const applyStockForItem = async (item, destination) => {
-    let prod = findProductByName(item.name);
-
-    // 1) Ensure a product row exists (product catalog)
-    //    - is_raw for POS hide: Raw Materials = true, Shorteats = false
-    const isRaw = item.category === 'Raw Materials';
-
-    if (!prod) {
-      const { data: created, error: cErr } = await supabase
-        .from('products')
-        .insert({
-          branch_type: destination === 'warehouse' ? 'main' : destination,
-          name: item.name,
-          category: item.category,
-          price: item.price,
-          qty: 0,
-          min_qty: 5,
-          is_raw: isRaw,
-        })
-        .select()
-        .single();
-      if (cErr) throw cErr;
-      prod = created;
-
-      if (destination === 'warehouse') {
-        const { error: warehouseError } = await supabase
-          .from('warehouse_stock')
-          .insert({ product_id: prod.id, qty: 0 });
-        if (warehouseError) throw warehouseError;
-      }
-    } else {
-      // If the product exists but its category/is_raw differs → align it
-      const needsUpdate =
-        prod.category !== item.category || !!prod.is_raw !== isRaw;
-      if (needsUpdate) {
-        await supabase
-          .from('products')
-          .update({
-            category: item.category,
-            is_raw: isRaw,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', prod.id);
-      }
+    const prod = products.find((product) => String(product.id) === String(item.productId));
+    if (!prod || prod.category?.trim() !== item.category || prod.name !== item.name) {
+      throw new Error(`Product "${item.name}" is no longer available in the catalog. Refresh and select it again.`);
     }
 
-    // 2) Where does the stock go?
     if (destination === 'warehouse') {
-      // Only warehouse — no cashier change
-      const { data: wh } = await supabase
+      const { data: wh, error: readError } = await supabase
         .from('warehouse_stock')
         .select('id, qty')
         .eq('product_id', prod.id)
         .maybeSingle();
+      if (readError) throw readError;
 
       if (wh) {
-        await supabase
+        const { error: stockError } = await supabase
           .from('warehouse_stock')
           .update({
             qty: Number(wh.qty) + item.qty,
             updated_at: new Date().toISOString(),
           })
           .eq('id', wh.id);
+        if (stockError) throw stockError;
       } else {
-        await supabase
+        const { error: stockError } = await supabase
           .from('warehouse_stock')
           .insert({ product_id: prod.id, qty: item.qty });
+        if (stockError) throw stockError;
       }
     } else {
-      // Branch destination (main or any franchise)
-      const { data: bs } = await supabase
+      const { data: bs, error: readError } = await supabase
         .from('branch_stock')
         .select('id, qty')
         .eq('branch_type', destination)
         .eq('product_id', prod.id)
         .maybeSingle();
+      if (readError) throw readError;
 
       if (bs) {
-        await supabase
+        const { error: stockError } = await supabase
           .from('branch_stock')
           .update({
             qty: Number(bs.qty) + item.qty,
             updated_at: new Date().toISOString(),
           })
           .eq('id', bs.id);
+        if (stockError) throw stockError;
       } else {
-        await supabase.from('branch_stock').insert({
+        const { error: stockError } = await supabase.from('branch_stock').insert({
           branch_type: destination,
           product_id: prod.id,
           qty: item.qty,
         });
+        if (stockError) throw stockError;
       }
     }
 
-    // 3) Stock movement log
-    await supabase.from('stock_movements').insert({
+    const { error: movementError } = await supabase.from('stock_movements').insert({
       product_id: prod.id,
       product_name: prod.name,
       from_location: 'purchase',
@@ -429,6 +339,7 @@ export default function Purchases() {
       reason: `GRN ${form.invoice_no}`,
       reference: form.invoice_no,
     });
+    if (movementError) throw movementError;
 
     return prod.id;
   };
@@ -491,7 +402,7 @@ export default function Purchases() {
       await loadData();
     } catch (err) {
       console.error(err);
-      setError('Failed to save: ' + err.message);
+      setError(`Failed to save: ${err.message}. The GRN or stock may be partially saved; check them before retrying.`);
     } finally {
       setSaving(false);
     }
@@ -524,6 +435,7 @@ export default function Purchases() {
         </header>
 
         <section className={`admin-content ${showForm ? 'grn-form-open' : ''}`}>
+          {!showForm && error && <p className="error" role="alert">{error}</p>}
           {!showForm && (
             <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
               <button className="admin-refresh-btn" onClick={openNewForm}>
@@ -614,7 +526,6 @@ export default function Purchases() {
                           setCurrent(emptyRow());
                           setEditingIndex(null);
                           setError('');
-                          setDropdownOpen(false);
                         }}
                       >
                         ✕ Cancel
@@ -624,88 +535,42 @@ export default function Purchases() {
 
                   <div className="grn-mobile-grid">
                     <div className="grn-field">
-                      <label>Category</label>
+                      <label htmlFor="grn-category">Category</label>
                       <select
+                        id="grn-category"
                         value={current.category}
                         onChange={(e) => {
                           setCurrent({
                             ...current,
                             category: e.target.value,
+                            productId: '',
                             name: '',
+                            unit: 'pcs',
                             price: '',
                           });
-                          setDropdownOpen(false);
                         }}
                       >
-                        {CATEGORIES.map((c) => (
+                        <option value="">Select a category</option>
+                        {categories.map((c) => (
                           <option key={c} value={c}>{c}</option>
                         ))}
                       </select>
                     </div>
 
-                    <div
-                      className="grn-field grn-product-field"
-                      ref={dropdownRef}
-                      style={{ gridColumn: '1 / -1', position: 'relative' }}
-                    >
-                      <label>Product Name</label>
-                      <input
-                        ref={nameInputRef}
-                        value={current.name}
-                        onChange={(e) => handleNameChange(e.target.value)}
-                        onFocus={() => setDropdownOpen(true)}
-                        placeholder={
-                          current.category === 'Shorteats'
-                            ? 'e.g. Chicken Roll'
-                            : 'e.g. Onion'
-                        }
-                        autoComplete="off"
-                      />
-
-                      {dropdownOpen && (
-                        <div className="grn-name-dropdown">
-                          {suggestions.length > 0 ? (
-                            <>
-                              <div className="grn-dropdown-head">
-                                {current.category} · {suggestions.length} saved
-                              </div>
-                              {suggestions.slice(0, 8).map((s) => (
-                                <button
-                                  key={s.name}
-                                  type="button"
-                                  className="grn-dropdown-item"
-                                  onMouseDown={(e) => e.preventDefault()}
-                                  onClick={() => handlePickSuggestion(s)}
-                                >
-                                  <div className="grn-drop-name">{s.name}</div>
-                                  <div className="grn-drop-meta">
-                                    {s.unit} · Rs. {Number(s.price).toFixed(2)}
-                                  </div>
-                                </button>
-                              ))}
-                              {suggestions.length > 8 && (
-                                <div className="grn-dropdown-more">
-                                  +{suggestions.length - 8} more — keep typing
-                                </div>
-                              )}
-                            </>
-                          ) : (
-                            <div className="grn-dropdown-empty">
-                              {current.name.trim() ? (
-                                <>
-                                  <strong>“{current.name.trim()}”</strong> isn't saved yet.
-                                  <br />
-                                  Fill unit &amp; price then tap <em>Add Item to List</em> — it will be saved.
-                                </>
-                              ) : (
-                                <>
-                                  No saved <strong>{current.category}</strong> products yet.
-                                </>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      )}
+                    <div className="grn-field grn-product-field" style={{ gridColumn: '1 / -1' }}>
+                      <label htmlFor="grn-product">Product Name</label>
+                      <select
+                        id="grn-product"
+                        value={current.productId}
+                        onChange={(e) => handleProductChange(e.target.value)}
+                        disabled={!current.category}
+                      >
+                        <option value="">Select a product</option>
+                        {categoryProducts.map((product) => (
+                          <option key={product.id} value={product.id}>{product.name}</option>
+                        ))}
+                      </select>
+                      <small>Manage product names and categories in Products &amp; Stock.</small>
                     </div>
 
                     <div className="grn-field">
@@ -755,8 +620,9 @@ export default function Purchases() {
                     type="button"
                     className="grn-add-item-btn"
                     onClick={handleAddOrUpdateItem}
+                    disabled={addingItem || saving}
                   >
-                    {editingIndex !== null ? '💾 Update Item' : '➕ Add Item to List'}
+                    {addingItem ? 'Adding…' : editingIndex !== null ? '💾 Update Item' : '➕ Add Item to List'}
                   </button>
                 </div>
 

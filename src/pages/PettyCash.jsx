@@ -9,6 +9,7 @@ import {
   getCurrentBusinessDate,
   isWithinBusinessDayRange,
 } from '../lib/businessDay';
+import './PettyCash.css';
 
 export default function PettyCashAdmin() {
   const today = getCurrentBusinessDate();
@@ -145,6 +146,12 @@ export default function PettyCashAdmin() {
     return reimbursements.filter((r) => (r.branch_type || 'main') === selectedBranch);
   }, [reimbursements, selectedBranch]);
   const isFranchiseAdmin = profile?.role === 'franchise_admin';
+  const reimburseBranchLabel = branches.find((branch) => branch.key === reimburseBranch)?.label
+    || reimburseBranch;
+  const currentReimburseBalance = Number(cashBalances[reimburseBranch] || 0);
+  const reimburseAmountValue = Number(reimburseAmount);
+  const projectedReimburseBalance = currentReimburseBalance
+    + (Number.isFinite(reimburseAmountValue) && reimburseAmountValue > 0 ? reimburseAmountValue : 0);
 
   // -------- Reimburse --------
   const openReimburse = (branchKey) => {
@@ -215,7 +222,7 @@ export default function PettyCashAdmin() {
 
   // -------- Render --------
   return (
-    <div className="admin-root">
+    <div className="admin-root petty-cash-page">
       <AdminSidebar />
 
       <main className="admin-main">
@@ -224,7 +231,7 @@ export default function PettyCashAdmin() {
             <h2>Petty Cash</h2>
             <p>Balance per branch, expenses, and reimbursements · business day 3 PM–3 AM</p>
           </div>
-          <button className="admin-refresh-btn" onClick={() => openReimburse(selectedBranch !== 'all' ? selectedBranch : 'main')}>
+          <button type="button" className="admin-refresh-btn" onClick={() => openReimburse(selectedBranch !== 'all' ? selectedBranch : 'main')}>
             💵 Reimburse
           </button>
         </header>
@@ -364,36 +371,109 @@ export default function PettyCashAdmin() {
 
       {/* Reimburse Modal */}
       {showReimburse && (
-        <div className="modal-backdrop" onClick={() => setShowReimburse(false)}>
-          <div className="modal-card glass" onClick={(e) => e.stopPropagation()}>
-            <h3>💵 Reimburse Petty Cash</h3>
-            <p className="modal-sub">Add money to a branch's petty cash balance</p>
-            <form onSubmit={handleReimburse} className="modal-form">
-              <div className="grn-field">
-                {!isFranchiseAdmin && <>
-                  <label>Branch</label>
-                  <select value={reimburseBranch} onChange={(e) => setReimburseBranch(e.target.value)}>
-                    {branches.map((b) => <option key={b.key} value={b.key}>{b.label}</option>)}
+        <div
+          className="pc-reimburse-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !reimburseSaving) {
+              setShowReimburse(false);
+            }
+          }}
+        >
+          <section
+            className="pc-reimburse-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="pc-reimburse-title"
+          >
+            <header className="pc-reimburse-heading">
+              <span className="pc-reimburse-heading-icon" aria-hidden="true">↗</span>
+              <div>
+                <span className="pc-reimburse-eyebrow">PETTY CASH TOP-UP</span>
+                <h3 id="pc-reimburse-title">Reimburse petty cash</h3>
+                <p>Add funds to a branch balance.</p>
+              </div>
+              <button
+                type="button"
+                className="pc-reimburse-close"
+                aria-label="Close reimbursement form"
+                onClick={() => setShowReimburse(false)}
+                disabled={reimburseSaving}
+              >
+                ×
+              </button>
+            </header>
+
+            <form onSubmit={handleReimburse} className="pc-reimburse-form">
+              <label className="pc-reimburse-field">
+                <span>Branch</span>
+                {isFranchiseAdmin ? (
+                  <span className="pc-reimburse-branch">{reimburseBranchLabel}</span>
+                ) : (
+                  <select value={reimburseBranch} onChange={(event) => setReimburseBranch(event.target.value)}>
+                    {branches.map((branch) => (
+                      <option key={branch.key} value={branch.key}>{branch.label}</option>
+                    ))}
                   </select>
-                </>}
+                )}
+              </label>
+
+              <div className="pc-reimburse-balance">
+                <div>
+                  <span>Current balance</span>
+                  <strong>Rs. {currentReimburseBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                </div>
+                <span className="pc-reimburse-arrow" aria-hidden="true">→</span>
+                <div>
+                  <span>After top-up</span>
+                  <strong className="pc-reimburse-projected">
+                    Rs. {projectedReimburseBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </strong>
+                </div>
               </div>
-              <div className="grn-field">
-                <label>Amount (Rs.)</label>
-                <input type="number" min="1" step="0.01" value={reimburseAmount} onChange={(e) => setReimburseAmount(e.target.value)} autoFocus placeholder="0.00" />
-              </div>
-              <div className="grn-field">
-                <label>Note (optional)</label>
-                <input value={reimburseNote} onChange={(e) => setReimburseNote(e.target.value)} placeholder="e.g. Weekly top-up" />
-              </div>
-              {reimburseError && <p className="error">{reimburseError}</p>}
-              <div className="grn-form-actions">
-                <button type="button" className="filter-reset" onClick={() => setShowReimburse(false)} disabled={reimburseSaving}>Cancel</button>
-                <button type="submit" className="admin-refresh-btn" disabled={reimburseSaving}>
-                  {reimburseSaving ? 'Saving…' : '💵 Add Funds'}
+
+              <label className="pc-reimburse-field">
+                <span>Amount to add</span>
+                <span className="pc-reimburse-amount">
+                  <span>Rs.</span>
+                  <input
+                    type="number"
+                    min="0.01"
+                    step="0.01"
+                    value={reimburseAmount}
+                    onChange={(event) => setReimburseAmount(event.target.value)}
+                    autoFocus
+                    placeholder="0.00"
+                    required
+                  />
+                </span>
+              </label>
+
+              <label className="pc-reimburse-field">
+                <span>Note <small>Optional</small></span>
+                <input
+                  value={reimburseNote}
+                  onChange={(event) => setReimburseNote(event.target.value)}
+                  placeholder="e.g. Weekly cash top-up"
+                />
+              </label>
+
+              {reimburseError && <p className="pc-reimburse-error" role="alert">{reimburseError}</p>}
+
+              <div className="pc-reimburse-actions">
+                <button
+                  type="button"
+                  className="pc-reimburse-cancel"
+                  onClick={() => setShowReimburse(false)}
+                  disabled={reimburseSaving}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="pc-reimburse-submit" disabled={reimburseSaving}>
+                  {reimburseSaving ? 'Saving…' : 'Add funds'}
                 </button>
               </div>
             </form>
-          </div>
+          </section>
         </div>
       )}
     </div>

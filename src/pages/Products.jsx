@@ -2,12 +2,12 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { supabase } from '../lib/supabase';
 import AdminSidebar from '../components/AdminSidebar';
 import { getProfile } from '../lib/auth';
+import ProductRecipes from './ProductRecipes';
 
-const CATEGORIES = ['Snacks', 'Shorteats', 'Beverages', 'Serving Items', 'Packaging', 'Cleaning', 'Raw Materials', 'Other'];
 const UNITS = ['pcs', 'packet', 'box', 'kg', 'g', 'l', 'ml'];
 
 function emptyForm() {
-  return { id: null, name: '', category: 'Snacks', price: '', min_qty: '', image_url: '', unit: 'pcs' };
+  return { id: null, name: '', category: '', price: '', min_qty: '', image_url: '', unit: 'pcs' };
 }
 
 export default function Products() {
@@ -25,11 +25,15 @@ export default function Products() {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
   const [form, setForm] = useState(emptyForm());
+  const [newCategory, setNewCategory] = useState(false);
   const [imagePreviewOpen, setImagePreviewOpen] = useState(false);
   const [imagePreviewError, setImagePreviewError] = useState(false);
 
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const fileInputRef = useRef(null);
+  const recipeEditorRef = useRef(null);
+  const [recipeProductId, setRecipeProductId] = useState(null);
 
   // Inline quick edit
   const [quickEdit, setQuickEdit] = useState(null); // product_id
@@ -44,23 +48,22 @@ export default function Products() {
   const [distError, setDistError] = useState('');
 
   const categoryOptions = useMemo(
-    () => [...new Set([...CATEGORIES, ...products.map((product) => product.category).filter(Boolean)])],
+    () => [...new Set(products.map((product) => product.category?.trim()).filter(Boolean))]
+      .sort((a, b) => a.localeCompare(b)),
     [products]
   );
   const productNameOptions = useMemo(
-    () => [...new Set(products
-      .filter((product) => product.category === form.category)
-      .map((product) => product.name)
-      .filter(Boolean))],
+    () => products.filter((product) => product.category?.trim() === form.category.trim()),
     [products, form.category]
   );
 
   const loadAll = useCallback(async () => {
     setLoading(true);
+    setLoadError('');
     const currentProfile = await getProfile(true);
     const isFranchiseAdmin = currentProfile?.role === 'franchise_admin';
     setProfile(currentProfile);
-    const [{ data: prods }, { data: allStock }, { data: wh }, { data: cashiers }] =
+    const [{ data: prods, error: productsError }, { data: allStock }, { data: wh }, { data: cashiers }] =
       await Promise.all([
         supabase.from('products').select('*').order('name', { ascending: true }),
         isFranchiseAdmin
@@ -77,6 +80,11 @@ export default function Products() {
           : supabase.from('cashiers').select('branch_type, location, name'),
       ]);
 
+    if (productsError) {
+      setLoadError(`Unable to load products: ${productsError.message}`);
+      setLoading(false);
+      return;
+    }
     setProducts(prods || []);
 
     // branches
@@ -121,10 +129,14 @@ export default function Products() {
   }, []);
 
   useEffect(() => { loadAll(); }, [loadAll]);
+  useEffect(() => {
+    if (recipeProductId) recipeEditorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [recipeProductId]);
 
   // -------- Form --------
   const openAdd = () => {
     setForm(emptyForm());
+    setNewCategory(false);
     setError('');
     setImagePreviewOpen(false);
     setImagePreviewError(false);
@@ -135,12 +147,13 @@ export default function Products() {
     setForm({
       id: p.id,
       name: p.name,
-      category: p.category,
+      category: p.category?.trim() || '',
       price: String(p.price),
       min_qty: String(p.min_qty),
       image_url: p.image_url || '',
       unit: p.unit || 'pcs',
     });
+    setNewCategory(false);
     setError('');
     setImagePreviewOpen(false);
     setImagePreviewError(false);
@@ -172,6 +185,15 @@ export default function Products() {
     e.preventDefault();
     setError('');
     if (!form.name.trim()) return setError('Name is required');
+    const enteredCategory = form.category.trim();
+    const category = categoryOptions.find((option) => option.toLowerCase() === enteredCategory.toLowerCase())
+      || enteredCategory;
+    if (!category) return setError('Category is required');
+    if (products.some((product) => (
+      product.id !== form.id
+      && product.name?.trim().toLowerCase() === form.name.trim().toLowerCase()
+      && product.category?.trim().toLowerCase() === category.toLowerCase()
+    ))) return setError('This product already exists in the selected category. Select it to edit its details.');
     const price = Number(form.price);
     const minQty = Number(form.min_qty);
     if (isNaN(price) || price < 0) return setError('Enter a valid price');
@@ -184,11 +206,11 @@ export default function Products() {
           .from('products')
           .update({
             name: form.name.trim(),
-            category: form.category,
+            category,
             price,
             min_qty: minQty,
             image_url: form.image_url || null,
-            is_raw: form.category === 'Raw Materials',
+            is_raw: category === 'Raw Materials',
             unit: form.unit,
             updated_at: new Date().toISOString(),
           })
@@ -200,12 +222,12 @@ export default function Products() {
           .insert({
             branch_type: 'main',
             name: form.name.trim(),
-            category: form.category,
+            category,
             price,
             qty: 0,
             min_qty: minQty,
             image_url: form.image_url || null,
-            is_raw: form.category === 'Raw Materials',
+            is_raw: category === 'Raw Materials',
             unit: form.unit,
           })
           .select()
@@ -385,13 +407,24 @@ export default function Products() {
                 ))}
               </select>
             </div>}
-            {!isFranchiseAdmin && <button className="admin-refresh-btn" onClick={showForm ? () => setShowForm(false) : openAdd}>
+            {!isFranchiseAdmin && <button className="admin-refresh-btn" onClick={showForm ? () => setShowForm(false) : openAdd} disabled={loading || Boolean(loadError)}>
               {showForm ? '✕ Close' : '➕ Add Product'}
             </button>}
           </div>
         </header>
 
         <section className="admin-content">
+          {loadError && <p className="error" role="alert">{loadError}</p>}
+          {recipeProductId && (
+            <section ref={recipeEditorRef} aria-label="Manage raw materials">
+              <ProductRecipes
+                key={recipeProductId}
+                initialProductId={recipeProductId}
+                embedded
+                onClose={() => setRecipeProductId(null)}
+              />
+            </section>
+          )}
           {showForm && !isFranchiseAdmin && (
             <div className="prod-form-card glass-light">
               <div className="prod-form-heading">
@@ -422,31 +455,57 @@ export default function Products() {
                 <div className="prod-form-grid">
                   <div className="grn-field prod-form-field">
                     <label htmlFor="product-category">Category</label>
-                    <input
+                    <select
                       id="product-category"
-                      list="product-category-options"
-                      value={form.category}
-                      onChange={(e) => setForm({ ...form, category: e.target.value })}
-                      placeholder="Type or choose a category"
+                      value={newCategory ? '__new_category__' : form.category}
+                      onChange={(e) => {
+                        const addingCategory = e.target.value === '__new_category__';
+                        setNewCategory(addingCategory);
+                        setForm((previous) => ({
+                          ...previous,
+                          category: addingCategory ? '' : e.target.value,
+                          name: previous.id ? previous.name : '',
+                        }));
+                      }}
                       required
-                    />
-                    <datalist id="product-category-options">
-                      {categoryOptions.map((category) => <option key={category} value={category} />)}
-                    </datalist>
+                    >
+                      <option value="">Select a category</option>
+                      {categoryOptions.map((category) => <option key={category} value={category}>{category}</option>)}
+                      <option value="__new_category__">+ Add a new category</option>
+                    </select>
+                    {newCategory && (
+                      <input
+                        aria-label="New category name"
+                        value={form.category}
+                        onChange={(e) => setForm({ ...form, category: e.target.value })}
+                        placeholder="Type a new category"
+                        required
+                      />
+                    )}
                   </div>
+                  {!form.id && form.category.trim() && productNameOptions.length > 0 && (
+                    <div className="grn-field prod-form-field">
+                      <label htmlFor="existing-product">Existing product in this category</label>
+                      <select id="existing-product" value="" onChange={(e) => {
+                        const product = productNameOptions.find((item) => String(item.id) === e.target.value);
+                        if (product) openEdit(product);
+                      }}>
+                        <option value="">Add a new product or select one to edit</option>
+                        {productNameOptions.map((product) => (
+                          <option key={product.id} value={product.id}>{product.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                   <div className="grn-field prod-form-field">
                     <label htmlFor="product-name">Product name <span>Required</span></label>
                     <input
                       id="product-name"
-                      list="product-name-options"
                       value={form.name}
                       onChange={(e) => setForm({ ...form, name: e.target.value })}
-                      placeholder="Type or choose a product"
+                      placeholder="Type a product name"
                       required
                     />
-                    <datalist id="product-name-options">
-                      {productNameOptions.map((name) => <option key={name} value={name} />)}
-                    </datalist>
                   </div>
                   <div className="grn-field prod-form-field">
                     <label htmlFor="product-price">Selling price <span>Rs.</span></label>
@@ -531,7 +590,7 @@ export default function Products() {
 
           {loading ? (
             <div className="empty-small">Loading…</div>
-          ) : products.length === 0 ? (
+          ) : loadError ? null : products.length === 0 ? (
             <div className="empty-small">No products yet — click ➕ Add Product</div>
           ) : (
             <div className="prod-grid">
@@ -604,11 +663,22 @@ export default function Products() {
 
                     {isLow && <div className="prod-low-badge">LOW</div>}
 
-                    {!isFranchiseAdmin && <div className="prod-card-actions">
-                      <button className="prod-edit-btn" onClick={() => openDistribute(p)}>📤 Distribute</button>
-                      <button className="prod-edit-btn" onClick={() => openEdit(p)}>✏️ Edit</button>
-                      <button className="prod-delete-btn" onClick={() => handleDelete(p)}>🗑</button>
-                    </div>}
+                    {(!isFranchiseAdmin || (!p.is_raw && ['main', profile.branch].includes(p.branch_type || 'main'))) && (
+                      <div className="prod-card-actions">
+                        {!p.is_raw && (
+                          <button className="prod-edit-btn" onClick={() => setRecipeProductId(p.id)} aria-label={`Manage raw materials for ${p.name}`}>
+                            Manage raw materials
+                          </button>
+                        )}
+                        {!isFranchiseAdmin && (
+                          <>
+                            <button className="prod-edit-btn" onClick={() => openDistribute(p)}>📤 Distribute</button>
+                            <button className="prod-edit-btn" onClick={() => openEdit(p)}>✏️ Edit</button>
+                            <button className="prod-delete-btn" onClick={() => handleDelete(p)}>🗑</button>
+                          </>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })}
