@@ -84,13 +84,13 @@ body {
 }
 
 .login-container .auth-card {
-  background: rgba(255, 253, 250, 0.78);
+  background: rgba(255, 253, 250, 0.548);
   backdrop-filter: blur(14px) saturate(10%);
   -webkit-backdrop-filter: blur(14px) saturate(160%);
 }
 
 .auth-card .admin-subtitle {
-  color: #76563a;
+  color: #583415;
 }
 
 .dayend-calendar-header .dayend-eyebrow {

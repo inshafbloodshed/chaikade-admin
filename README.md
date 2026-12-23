@@ -81,6 +81,8 @@ material's stock unit in Products & Stock. New sales automatically deduct recipe
 quantities from the selling branch and record the ingredient usage in stock
 movements. To edit a product directly from Products & Stock, choose **Manage raw
 materials** on its product card; the recipe editor opens with that product selected.
+Batch saves are applied one product at a time; if a save fails, the editor reports
+which products were saved and retains the remaining drafts for correction or retry.
 
 In **Products & Stock**, select a saved category to see its existing products,
 or choose **Add a new category** and enter a new product. Categories are saved

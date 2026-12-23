@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { getProfile } from '../lib/auth';
+import { saveRecipeBatch } from '../lib/saveRecipeBatch';
 import AdminSidebar from '../components/AdminSidebar';
 import './ProductRecipes.css';
 
@@ -114,8 +115,11 @@ export default function ProductRecipes({ initialProductId = null, embedded = fal
       setBranchLabels(labelMap);
       setRecipes(recipeRows || []);
       setUsage(usageRows || []);
+      return null;
     } catch (loadError) {
-      setError(loadError.message || 'Unable to load product recipes.');
+      const message = loadError.message || 'Unable to load product recipes.';
+      setError(message);
+      return message;
     } finally {
       setLoading(false);
     }
@@ -191,29 +195,41 @@ export default function ProductRecipes({ initialProductId = null, embedded = fal
     }
 
     setSaving(true);
-    const savedProductNames = [];
     try {
-      for (const product of selectedProducts) {
-        const { error: saveError } = await supabase.rpc('save_product_recipe', {
-          p_branch_type: scope,
-          p_product_id: product.id,
-          p_ingredients: recipeDraftForProduct(product.id).map((item) => ({
-            ingredient_id: item.ingredient_id,
-            quantity: Number(item.quantity),
-          })),
+      const batch = selectedProducts.map((product) => ({
+        id: product.id,
+        name: product.name,
+        ingredients: recipeDraftForProduct(product.id),
+      }));
+      const { savedProducts, failedProduct, error: saveError } = await saveRecipeBatch(supabase, scope, batch);
+      const savedNames = savedProducts.map((product) => product.name);
+      const refreshError = savedProducts.length ? await loadData() : null;
+      if (savedProducts.length && !refreshError) {
+        setDrafts((current) => {
+          const next = { ...current };
+          savedProducts.forEach((product) => { delete next[product.id]; });
+          return next;
         });
-        if (saveError) throw new Error(`${product.name}: ${saveError.message}`);
-        savedProductNames.push(product.name);
       }
-      setNotice(`Recipes saved for ${savedProductNames.length} products · ${branches.find((branch) => branch.key === scope)?.label || scope}.`);
-      await loadData();
-      await onChange?.();
-    } catch (saveError) {
-      const partialMessage = savedProductNames.length
-        ? `Saved for ${savedProductNames.join(', ')}. `
-        : '';
-      setError(`${partialMessage}Unable to save remaining recipes: ${saveError.message || 'Unknown error.'}`);
-      if (savedProductNames.length) await loadData();
+      if (saveError) {
+        const partialMessage = savedNames.length ? `Saved for ${savedNames.join(', ')}. ` : '';
+        const refreshMessage = refreshError ? ` Unable to refresh recipes: ${refreshError}` : '';
+        setError(`${partialMessage}Unable to save ${failedProduct.name}: ${saveError.message || 'Unknown error.'}${refreshMessage}`);
+      } else if (refreshError) {
+        setError(`Recipes saved, but unable to refresh them: ${refreshError}`);
+      } else {
+        setNotice(`Recipes saved for ${savedNames.length} products · ${branches.find((branch) => branch.key === scope)?.label || scope}.`);
+      }
+      if (savedProducts.length) {
+        try {
+          await onChange?.();
+        } catch (changeError) {
+          setNotice('');
+          setError((current) => `${current ? `${current} ` : ''}Recipes were saved, but the product list could not be refreshed: ${changeError.message || 'Unknown error.'}`);
+        }
+      }
+    } catch (unexpectedError) {
+      setError(`Unable to complete the recipe save. Check the saved recipes before retrying: ${unexpectedError.message || 'Unknown error.'}`);
     } finally {
       setSaving(false);
     }
@@ -241,13 +257,22 @@ export default function ProductRecipes({ initialProductId = null, embedded = fal
         delete next[targetProduct.id];
         return next;
       });
-      setNotice(scope === '*'
-        ? `All-branches recipe removed for ${targetProduct.name}.`
-        : inheritedRecipeForProduct(targetProduct.id).length
-          ? `${targetProduct.name} now inherits the all-branches recipe.`
-          : `Branch recipe removed for ${targetProduct.name}.`);
-      await loadData();
-      await onChange?.();
+      const refreshError = await loadData();
+      if (refreshError) {
+        setError(`Recipe removed, but unable to refresh recipes: ${refreshError}`);
+      } else {
+        setNotice(scope === '*'
+          ? `All-branches recipe removed for ${targetProduct.name}.`
+          : inheritedRecipeForProduct(targetProduct.id).length
+            ? `${targetProduct.name} now inherits the all-branches recipe.`
+            : `Branch recipe removed for ${targetProduct.name}.`);
+      }
+      try {
+        await onChange?.();
+      } catch (changeError) {
+        setNotice('');
+        setError((current) => `${current ? `${current} ` : ''}Recipe was removed, but the product list could not be refreshed: ${changeError.message || 'Unknown error.'}`);
+      }
     } catch (removeError) {
       setError(removeError.message || 'Unable to remove this recipe.');
     } finally {
@@ -276,7 +301,7 @@ export default function ProductRecipes({ initialProductId = null, embedded = fal
           {!isFranchiseAdmin && (
             <label className="recipe-scope">
               <span>Recipe scope</span>
-              <select value={scope} onChange={(event) => {
+              <select value={scope} disabled={saving} onChange={(event) => {
                 setScope(event.target.value);
                 setDrafts({});
                 setNotice('');
@@ -332,7 +357,7 @@ export default function ProductRecipes({ initialProductId = null, embedded = fal
                           id="recipe-add-product"
                           value={productIdToAdd}
                           onChange={(event) => setProductToAdd(event.target.value)}
-                          disabled={!availableProductsToAdd.length}
+                          disabled={saving || !availableProductsToAdd.length}
                         >
                           {availableProductsToAdd.length === 0 && <option value="">All products added</option>}
                           {availableProductsToAdd.map((product) => (
@@ -343,7 +368,7 @@ export default function ProductRecipes({ initialProductId = null, embedded = fal
                       <button
                         className="recipe-secondary"
                         type="button"
-                        disabled={!productIdToAdd}
+                        disabled={saving || !productIdToAdd}
                         onClick={() => {
                           setSelectedProductIds((current) => [...current, productIdToAdd]);
                           setProductToAdd('');
@@ -398,6 +423,7 @@ export default function ProductRecipes({ initialProductId = null, embedded = fal
                                         <span>Raw material</span>
                                         <select
                                           value={item.ingredient_id}
+                                          disabled={saving}
                                           onChange={(event) => updateIngredient(product.id, index, 'ingredient_id', event.target.value)}
                                         >
                                           <option value="">Choose material</option>
@@ -415,6 +441,7 @@ export default function ProductRecipes({ initialProductId = null, embedded = fal
                                             min="0.001"
                                             step="0.001"
                                             value={item.quantity}
+                                            disabled={saving}
                                             onChange={(event) => updateIngredient(product.id, index, 'quantity', event.target.value)}
                                             placeholder="e.g. 0.1"
                                           />
@@ -424,6 +451,7 @@ export default function ProductRecipes({ initialProductId = null, embedded = fal
                                       <button
                                         className="recipe-remove"
                                         type="button"
+                                        disabled={saving}
                                         onClick={() => setDrafts((current) => ({
                                           ...current,
                                           [product.id]: recipeDraft.filter((_, itemIndex) => itemIndex !== index),
@@ -442,7 +470,7 @@ export default function ProductRecipes({ initialProductId = null, embedded = fal
                                   className="recipe-secondary"
                                   type="button"
                                   onClick={() => addIngredient(product.id)}
-                                  disabled={!availableIngredients.length}
+                                  disabled={saving || !availableIngredients.length}
                                 >
                                   + Add material
                                 </button>
