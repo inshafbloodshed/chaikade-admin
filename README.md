@@ -1,5 +1,12 @@
 # React + Vite
 
+## Live dashboard
+
+Apply `supabase/migrations/20261224040000_dashboard_realtime.sql` to enable
+live dashboard updates. The dashboard also refreshes every 15 seconds when
+realtime is unavailable and when rows are deleted. Sales and billing history
+continue to show completed bills in the selected business-date range.
+
 ## Recipe-backed stock
 
 Branch availability for a product with cashier stock links is the number of whole items

@@ -4,6 +4,7 @@ import AdminSidebar from '../components/AdminSidebar';
 import { getProfile } from '../lib/auth';
 import { recipeAvailability, recipesForBranch } from '../lib/recipeStock';
 import { fetchAllRows } from '../lib/fetchAllRows';
+import { startDashboardLiveRefresh } from '../lib/dashboardLiveRefresh';
 import {
   addCalendarDays,
   getBusinessDayTimestampRange,
@@ -77,9 +78,10 @@ function DashboardIcon({ name, size = 18, className = '' }) {
 }
 
 export default function Dashboard() {
-  const [todayInput] = useState(() => getCurrentBusinessDate());
+  const [todayInput, setTodayInput] = useState(() => getCurrentBusinessDate());
   const [fromDate, setFromDate] = useState(todayInput);
   const [toDate, setToDate] = useState(todayInput);
+  const [followBusinessDay, setFollowBusinessDay] = useState(true);
   const [branchFilter, setBranchFilter] = useState('all');
   const [profile, setProfile] = useState(null);
 
@@ -96,6 +98,7 @@ export default function Dashboard() {
   const [branchStock, setBranchStock] = useState([]);
   const [recipeRows, setRecipeRows] = useState([]);
   const loadRequestRef = useRef(0);
+  const businessDateRef = useRef(todayInput);
 
   const loadData = useCallback(async (showLoader = true) => {
     if (showLoader) setLoading(true);
@@ -241,17 +244,32 @@ export default function Dashboard() {
   }, [fromDate, toDate, branchFilter]);
 
   useEffect(() => {
-    let active = true;
-    queueMicrotask(() => {
-      if (active) loadData(false);
-    });
-    const interval = setInterval(() => loadData(false), 60000);
+    const stop = startDashboardLiveRefresh(supabase, () => loadData(false));
     return () => {
-      active = false;
-      clearInterval(interval);
+      stop();
       loadRequestRef.current += 1;
     };
   }, [loadData]);
+
+  useEffect(() => {
+    const syncBusinessDate = () => {
+      const currentDate = getCurrentBusinessDate();
+      if (currentDate === businessDateRef.current) return;
+      businessDateRef.current = currentDate;
+      setTodayInput(currentDate);
+      if (followBusinessDay) {
+        setLoading(true);
+        setFromDate(currentDate);
+        setToDate(currentDate);
+      }
+    };
+    const interval = setInterval(syncBusinessDate, 15000);
+    document.addEventListener('visibilitychange', syncBusinessDate);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', syncBusinessDate);
+    };
+  }, [followBusinessDay]);
 
   const branchOptions = useMemo(
     () => [{ key: 'all', label: 'All Branches' }, ...allBranches],
@@ -464,6 +482,7 @@ export default function Dashboard() {
               onChange={(e) => {
                 setLoading(true);
                 setShowAllBills(false);
+                setFollowBusinessDay(false);
                 setFromDate(e.target.value);
               }}
             />
@@ -477,6 +496,7 @@ export default function Dashboard() {
               onChange={(e) => {
                 setLoading(true);
                 setShowAllBills(false);
+                setFollowBusinessDay(false);
                 setToDate(e.target.value);
               }}
             />
@@ -502,10 +522,18 @@ export default function Dashboard() {
           {profile?.role !== 'franchise_admin' && <button
             className="filter-reset"
             onClick={() => {
-              setLoading(true);
+              const currentDate = getCurrentBusinessDate();
               setShowAllBills(false);
-              setFromDate(todayInput);
-              setToDate(todayInput);
+              setFollowBusinessDay(true);
+              setTodayInput(currentDate);
+              businessDateRef.current = currentDate;
+              if (fromDate === currentDate && toDate === currentDate && branchFilter === 'all') {
+                loadData();
+                return;
+              }
+              setLoading(true);
+              setFromDate(currentDate);
+              setToDate(currentDate);
               setBranchFilter('all');
             }}
           >
