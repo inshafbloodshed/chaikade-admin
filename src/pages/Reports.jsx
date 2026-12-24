@@ -3,6 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import AdminSidebar from '../components/AdminSidebar';
 import { getProfile } from '../lib/auth';
+import { fetchAllRows } from '../lib/fetchAllRows';
+import { calculatePurchaseProfit } from '../lib/purchaseProfit';
 import {
   addCalendarDays,
   getBusinessDayTimestampRange,
@@ -22,13 +24,13 @@ export default function Reports() {
   const [loading, setLoading] = useState(true);
   const [expenseLoadError, setExpenseLoadError] = useState('');
   const [ordersLoadError, setOrdersLoadError] = useState('');
+  const [purchasesLoadError, setPurchasesLoadError] = useState('');
 
   const [orders, setOrders] = useState([]);
   const [orderItems, setOrderItems] = useState([]);
   const [purchases, setPurchases] = useState([]);
   const [purchaseItems, setPurchaseItems] = useState([]);
   const [pettyExpenses, setPettyExpenses] = useState([]);
-  const [employeeSalaries, setEmployeeSalaries] = useState([]);
   const [otherExpenses, setOtherExpenses] = useState([]);
   const [wastage, setWastage] = useState([]);
   const [products, setProducts] = useState([]);
@@ -67,11 +69,20 @@ export default function Reports() {
     const { startIso: fromIso, endExclusiveIso: toIso } =
       getBusinessDayTimestampRange(fromDate, toDate);
 
-    let ordersQ = supabase
-      .from('orders')
-      .select('*, order_items(*)')
-      .neq('status', 'cancelled')
-      .or(`and(pending_takeaway.eq.false,created_at.gte.${fromIso},created_at.lt.${toIso}),and(pending_takeaway.eq.true,status.eq.completed,updated_at.gte.${fromIso},updated_at.lt.${toIso})`);
+    const createOrdersQuery = () => {
+      let query = supabase
+        .from('orders')
+        .select('*, order_items(*)')
+        .neq('status', 'cancelled')
+        .or(`and(pending_takeaway.eq.false,created_at.gte.${fromIso},created_at.lt.${toIso}),and(pending_takeaway.eq.true,status.eq.completed,updated_at.gte.${fromIso},updated_at.lt.${toIso})`)
+        .order('id', { ascending: true });
+      if (scopedBranch === 'main') {
+        query = query.or('branch_type.eq.main,branch_type.is.null');
+      } else if (scopedBranch !== 'all') {
+        query = query.eq('branch_type', scopedBranch);
+      }
+      return query;
+    };
     let pettyQ = supabase
       .from('petty_cash_expenses')
       .select('*')
@@ -82,22 +93,32 @@ export default function Reports() {
       .select('*')
       .gte('created_at', fromIso)
       .lt('created_at', toIso);
-    let employeeSalariesQ = supabase
-      .from('employee_salary_records')
-      .select('branch_type, event_date, status, amount')
-      .eq('status', 'paid')
-      .gte('event_date', fromDate)
-      .lte('event_date', toDate);
-    let otherExpensesQ = supabase
-      .from('other_expenses')
-      .select('branch_type, expense_date, amount')
-      .gte('expense_date', fromDate)
-      .lte('expense_date', toDate);
-    let purchasesQ = supabase
-      .from('purchases')
-      .select('*, purchase_items(*)')
-      .gte('purchase_date', fromDate)
-      .lte('purchase_date', toDate);
+    const createExpensesQuery = () => {
+      let query = supabase
+        .from('other_expenses')
+        .select('branch_type, expense_date, amount')
+        .gte('expense_date', fromDate)
+        .lte('expense_date', toDate)
+        .order('id', { ascending: true });
+      if (scopedBranch !== 'all') {
+        query = query.eq('branch_type', scopedBranch);
+      }
+      return query;
+    };
+    const createPurchasesQuery = () => {
+      let query = supabase
+        .from('purchases')
+        .select('*, purchase_items(*)')
+        .gte('purchase_date', fromDate)
+        .lte('purchase_date', toDate)
+        .order('id', { ascending: true });
+      if (scopedBranch === 'main') {
+        query = query.or('branch_type.eq.main,branch_type.is.null');
+      } else if (scopedBranch !== 'all') {
+        query = query.eq('branch_type', scopedBranch);
+      }
+      return query;
+    };
     let royaltyQ = supabase
       .from('royalty_payments')
       .select('*')
@@ -113,22 +134,14 @@ export default function Reports() {
 
     if (scopedBranch !== 'all') {
       if (scopedBranch === 'main') {
-        ordersQ = ordersQ.or('branch_type.eq.main,branch_type.is.null');
         pettyQ = pettyQ.or('branch_type.eq.main,branch_type.is.null');
         wastageQ = wastageQ.or('branch_type.eq.main,branch_type.is.null');
-        employeeSalariesQ = employeeSalariesQ.eq('branch_type', 'main');
-        otherExpensesQ = otherExpensesQ.eq('branch_type', 'main');
-        purchasesQ = purchasesQ.or('branch_type.eq.main,branch_type.is.null');
         // Royalty only for franchise — main doesn't have dues
         royalDuesQ = royalDuesQ.eq('branch_type', 'main'); // returns none
         royaltyQ = royaltyQ.eq('branch_type', 'main');
       } else {
-        ordersQ = ordersQ.eq('branch_type', scopedBranch);
         pettyQ = pettyQ.eq('branch_type', scopedBranch);
         wastageQ = wastageQ.eq('branch_type', scopedBranch);
-        employeeSalariesQ = employeeSalariesQ.eq('branch_type', scopedBranch);
-        otherExpensesQ = otherExpensesQ.eq('branch_type', scopedBranch);
-        purchasesQ = purchasesQ.eq('branch_type', scopedBranch);
         royaltyQ = royaltyQ.eq('branch_type', scopedBranch);
         royalDuesQ = royalDuesQ.eq('branch_type', scopedBranch);
       }
@@ -148,21 +161,28 @@ export default function Reports() {
       { data: ordersData, error: ordersError },
       { data: pettyData },
       { data: wastageData },
-      { data: salaryData, error: salaryError },
       { data: otherExpensesData, error: otherExpensesError },
-      { data: purchasesData },
+      { data: purchasesData, error: purchasesError },
       { data: productsData },
       { data: cashiersData },
       { data: royaltyData },
       { data: royalDuesData },
       { data: franchiseData },
     ] = await Promise.all([
-      ordersQ,
+      fetchAllRows(createOrdersQuery).then(
+        (data) => ({ data, error: null }),
+        (error) => ({ data: null, error })
+      ),
       pettyQ,
       wastageQ,
-      employeeSalariesQ,
-      otherExpensesQ,
-      purchasesQ,
+      fetchAllRows(createExpensesQuery).then(
+        (data) => ({ data, error: null }),
+        (error) => ({ data: null, error })
+      ),
+      fetchAllRows(createPurchasesQuery).then(
+        (data) => ({ data, error: null }),
+        (error) => ({ data: null, error })
+      ),
       supabase.from('products').select('*'),
       cashiersQuery,
       royaltyQ,
@@ -170,6 +190,7 @@ export default function Reports() {
       franchisesQuery,
     ]);
     setOrdersLoadError(ordersError ? `Unable to load sales: ${ordersError.message}` : '');
+    setPurchasesLoadError(purchasesError ? `Unable to load GRN purchases: ${purchasesError.message}` : '');
     const businessOrders = (ordersData || [])
       .map((order) => order.pending_takeaway
         ? { ...order, created_at: order.updated_at }
@@ -182,8 +203,8 @@ export default function Reports() {
       isWithinBusinessDayRange(item.created_at, fromDate, toDate)
     );
     setExpenseLoadError(
-      salaryError || otherExpensesError
-        ? `Unable to load salary and other expenses: ${(salaryError || otherExpensesError).message}`
+      otherExpensesError
+        ? `Unable to load expenses: ${otherExpensesError.message}`
         : ''
     );
 
@@ -221,7 +242,6 @@ export default function Reports() {
     setPurchaseItems(pi);
     setPettyExpenses(businessPettyData);
     setWastage(businessWastageData);
-    setEmployeeSalaries(salaryData || []);
     setOtherExpenses(otherExpensesData || []);
     setProducts(productsData || []);
     setCashiers(cashiersData || []);
@@ -283,22 +303,15 @@ export default function Reports() {
     return map;
   }, [purchaseItems]);
 
-  const getUnitCost = (productName) => {
-    const key = (productName || '').toLowerCase();
-    return productCostMap[key] ?? 0;
-  };
-
   // ---- Compute P&L report ----
   const report = useMemo(() => {
+    const getUnitCost = (productName) => {
+      const key = (productName || '').toLowerCase();
+      return productCostMap[key] ?? 0;
+    };
     const revenue = orders.reduce((s, o) => s + Number(o.total || 0), 0);
     const subtotal = orders.reduce((s, o) => s + Number(o.subtotal || 0), 0);
     const discount = orders.reduce((s, o) => s + Number(o.discount || 0), 0);
-
-    let cogs = 0;
-    orderItems.forEach((it) => {
-      const unitCost = getUnitCost(it.product_name);
-      cogs += unitCost * Number(it.qty || 0);
-    });
 
     let wastageLoss = 0;
     wastage.forEach((w) => {
@@ -315,19 +328,14 @@ export default function Reports() {
       (s, e) => s + Number(e.amount || 0),
       0
       );
-    const salaryTotal = employeeSalaries.reduce(
-      (sum, record) => sum + Number(record.amount || 0),
-      0
-    );
     const otherExpenseTotal = otherExpenses.reduce(
       (sum, expense) => sum + Number(expense.amount || 0),
       0
     );
 
-    const grossProfit = revenue - cogs;
-    const operatingExpenses = pettyTotal + materialExpenseTotal + salaryTotal + otherExpenseTotal + wastageLoss;
-    const totalExpenses = cogs + operatingExpenses;
-    const netProfit = revenue - totalExpenses;
+    const operatingExpenses = pettyTotal + materialExpenseTotal + otherExpenseTotal + wastageLoss;
+    const { cogs, grossProfit, totalExpenses, netProfit } =
+      calculatePurchaseProfit(revenue, purchases, operatingExpenses);
     const grossMarginPct = revenue > 0 ? (grossProfit / revenue) * 100 : 0;
     const netMarginPct = revenue > 0 ? (netProfit / revenue) * 100 : 0;
 
@@ -375,11 +383,6 @@ export default function Reports() {
       .sort((a, b) => b.profit - a.profit)
       .slice(0, 10);
 
-    const totalPurchases = purchases.reduce(
-      (s, p) => s + Number(p.total_amount || 0),
-      0
-    );
-
     return {
       revenue,
       subtotal,
@@ -388,7 +391,6 @@ export default function Reports() {
       wastageLoss,
       pettyTotal,
       materialExpenseTotal,
-      salaryTotal,
       otherExpenseTotal,
       operatingExpenses,
       totalExpenses,
@@ -400,11 +402,10 @@ export default function Reports() {
       branchBreakdown,
       orderTypeBreakdown,
       topProducts,
-      totalPurchases,
       orderCount: orders.length,
       itemCount: orderItems.reduce((s, i) => s + Number(i.qty || 0), 0),
     };
-  }, [orders, orderItems, wastage, pettyExpenses, employeeSalaries, otherExpenses, purchases, productCostMap]);
+  }, [orders, orderItems, wastage, pettyExpenses, otherExpenses, purchases, productCostMap]);
 
   // ---- Royalty summary (uses royalty_dues — auto-created on Day End) ----
   const royaltySummary = useMemo(() => {
@@ -603,14 +604,17 @@ export default function Reports() {
             <div className="error" role="alert">{ordersLoadError}. Check the pending takeaway migration and reload the report.</div>
           )}
           {expenseLoadError && (
-            <div className="error" role="alert">{expenseLoadError}. Apply the daily expenses migration and reload the report.</div>
+            <div className="error" role="alert">{expenseLoadError}. Reload the report before using the profit figures.</div>
+          )}
+          {purchasesLoadError && (
+            <div className="error" role="alert">{purchasesLoadError}. Reload the report before using the profit figures.</div>
           )}
           {loading ? (
             <div className="admin-placeholder">
               <span>⏳</span>
               <h3>Loading report…</h3>
             </div>
-          ) : !ordersLoadError && (
+          ) : !ordersLoadError && !purchasesLoadError && !expenseLoadError && (
             <>
               {/* Top summary */}
               <div className="stat-grid" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
@@ -628,7 +632,7 @@ export default function Reports() {
                   <span className="stat-icon">🧾</span>
                   <span className="stat-label">COGS</span>
                   <span className="stat-value">Rs. {report.cogs.toFixed(2)}</span>
-                  <span className="stat-sub">Cost of goods sold</span>
+                  <span className="stat-sub">GRN purchases in selected period</span>
                 </div>
                 <div className="stat-card glass-light">
                   <span className="stat-icon">📈</span>
@@ -703,7 +707,7 @@ export default function Reports() {
                       <td />
                     </tr>
                     <tr>
-                      <td>Cost of items sold (from GRN purchases)</td>
+                      <td>GRN purchases (by purchase date)</td>
                       <td>− Rs. {report.cogs.toFixed(2)}</td>
                     </tr>
                     <tr className="pl-total">
@@ -726,15 +730,11 @@ export default function Reports() {
                       <td>− Rs. {report.materialExpenseTotal.toFixed(2)}</td>
                     </tr>
                     <tr>
-                      <td>Employee Salaries</td>
-                      <td>− Rs. {report.salaryTotal.toFixed(2)}</td>
-                    </tr>
-                    <tr>
-                      <td>Other Expenses</td>
+                      <td>Expenses</td>
                       <td>− Rs. {report.otherExpenseTotal.toFixed(2)}</td>
                     </tr>
                     <tr>
-                      <td>Wastage Loss</td>
+                      <td>Estimated Wastage Loss</td>
                       <td>− Rs. {report.wastageLoss.toFixed(2)}</td>
                     </tr>
                     <tr className="pl-total">
@@ -754,6 +754,11 @@ export default function Reports() {
                     </tr>
                   </tbody>
                 </table>
+                <p className="panel-hint">
+                  GRN totals include purchases in the selected date and branch filters. All Branches
+                  also includes warehouse purchases. Wastage is deducted separately and may overlap
+                  with purchased stock.
+                </p>
               </div>
 
               {/* ====== ROYALTY SECTION ====== */}
@@ -983,7 +988,8 @@ export default function Reports() {
               {/* Top products */}
               <div className="panel glass-light">
                 <div className="panel-header">
-                  <h4>🏅 Top Products by Profit</h4>
+                  <h4>🏅 Top Products by Estimated Profit</h4>
+                  <span className="panel-hint">Product estimates do not add up to GRN-based COGS.</span>
                 </div>
                 {report.topProducts.length === 0 ? (
                   <div className="empty-small">No sales in this period</div>
@@ -994,8 +1000,8 @@ export default function Reports() {
                         <th>Product</th>
                         <th>Qty</th>
                         <th>Revenue</th>
-                        <th>COGS</th>
-                        <th>Profit</th>
+                        <th>Estimated COGS</th>
+                        <th>Estimated Profit</th>
                       </tr>
                     </thead>
                     <tbody>

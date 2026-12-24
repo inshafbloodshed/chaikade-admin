@@ -73,6 +73,13 @@ transaction. The admin Profit & Loss report shows the calculation as total
 sales minus total expenses (cost of goods sold, petty cash, material expenses,
 and wastage) equals profit.
 
+The report treats the full total of each GRN in the selected purchase-date and
+branch filters as cost of goods. This includes older GRNs in the selected period.
+All Branches includes warehouse GRNs; individual branch filters include only
+GRNs for that branch. Gross profit is sales minus GRN totals. Wastage remains a
+separate estimated expense and may overlap with purchased stock. Product-level
+profit is an estimate and does not reconcile to the GRN-based total.
+
 The migration `20261218050000_cashier_itemized_expenses.sql` adds item
 quantities, units, and unit prices to cashier expenses. It also lets a cashier
 record multiple petty-cash items in one transaction, deduct the combined total,
@@ -96,6 +103,9 @@ In **Products & Stock**, select a saved category to see its existing products,
 or choose **Add a new category** and enter a new product. Categories are saved
 with products. **Purchases / GRN** lets users select only existing catalog
 categories and products; manage their names in Products & Stock.
+Apply `supabase/migrations/20261224030000_allow_catalog_categories_in_grns.sql`
+to allow GRNs to save products from all catalog categories, not just Shorteats
+and Raw Materials.
 
 ## Pending takeaway orders
 
@@ -118,9 +128,10 @@ dues for business-date ranges and submit payment records; dues are marked paid
 only after an admin approves the request.
 
 Apply `supabase/migrations/20261220050000_daily_expenses_and_employees.sql` to
-enable daily employee salary and other expense records. Employee IDs are generated
-by the database. Paid daily salaries and other expenses are included in the
-Profit & Loss report; absence and leave records do not create salary expenses.
+enable expense records. The Expenses page records a description and amount for
+the selected branch and date, and these expenses appear in Profit & Loss.
+The employee salary workflow has been removed; existing employee and salary
+records remain in the database but are excluded from expense history and reports.
 
 The shop business day runs from 3:00 PM through 3:00 AM Sri Lanka time. The
 opening date labels the business day; timestamped daily totals include the
