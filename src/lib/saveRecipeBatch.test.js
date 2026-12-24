@@ -20,8 +20,8 @@ test('saves each product and its ingredients to the selected scope', async () =>
   assert.deepEqual(result.savedProducts, products);
   assert.equal(result.error, null);
   assert.deepEqual(calls, [
-    { name: 'save_product_recipe', args: { p_branch_type: 'main', p_product_id: 'tea', p_ingredients: [{ ingredient_id: 'milk', quantity: 0.125 }] } },
-    { name: 'save_product_recipe', args: { p_branch_type: 'main', p_product_id: 'coffee', p_ingredients: [{ ingredient_id: 'beans', quantity: 2 }] } },
+    { name: 'save_admin_product_recipe', args: { p_branch_type: 'main', p_product_id: 'tea', p_ingredients: [{ ingredient_id: 'milk', quantity: 0.125 }] } },
+    { name: 'save_admin_product_recipe', args: { p_branch_type: 'main', p_product_id: 'coffee', p_ingredients: [{ ingredient_id: 'beans', quantity: 2 }] } },
   ]);
 });
 

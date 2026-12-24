@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { getProfile } from '../lib/auth';
 import { saveRecipeBatch } from '../lib/saveRecipeBatch';
+import { fetchAllRows } from '../lib/fetchAllRows';
 import AdminSidebar from '../components/AdminSidebar';
 import './ProductRecipes.css';
 
@@ -65,28 +66,24 @@ export default function ProductRecipes({ initialProductId = null, embedded = fal
         { data: productRows, error: productError },
         { data: branchRows, error: branchError },
         { data: cashierRows, error: cashierError },
-        { data: recipeRows, error: recipeError },
-        { data: usageRows, error: usageError },
+        recipeRows,
+        usageRows,
       ] = await Promise.all([
         supabase.from('products').select('id, name, category, is_raw, unit, branch_type').order('name'),
         supabase.from('franchise_branches').select('branch_key, display_name').eq('active', true),
         isFranchiseAdmin
           ? Promise.resolve({ data: [], error: null })
           : supabase.from('cashiers').select('branch_type, location, name'),
-        supabase.from('product_recipes').select('branch_type, trigger_product_id, raw_product_id, qty_per_unit'),
-        supabase
-          .from('stock_movements')
-          .select('id, product_id, product_name, from_location, qty, reason, reference, created_at')
-          .like('reason', 'Product recipe sale:%')
-          .order('created_at', { ascending: false })
-          .limit(100),
+        fetchAllRows(() => supabase.from('admin_product_recipes')
+          .select('id, branch_type, trigger_product_id, raw_product_id, qty_per_unit')
+          .order('id')),
+        fetchAllRows(() => supabase.rpc('admin_recipe_usage')
+          .order('branch_type').order('product_id').order('ingredient_id')),
       ]);
 
       if (productError) throw productError;
       if (branchError) throw branchError;
       if (cashierError) throw cashierError;
-      if (recipeError) throw recipeError;
-      if (usageError) throw usageError;
 
       const labelMap = { main: 'Main Branch' };
       const branchMap = new Map([['main', 'Main Branch']]);
@@ -246,7 +243,7 @@ export default function ProductRecipes({ initialProductId = null, embedded = fal
     setNotice('');
     setSaving(true);
     try {
-      const { error: removeError } = await supabase.rpc('save_product_recipe', {
+      const { error: removeError } = await supabase.rpc('save_admin_product_recipe', {
         p_branch_type: scope,
         p_product_id: targetProduct.id,
         p_ingredients: [],
@@ -283,7 +280,7 @@ export default function ProductRecipes({ initialProductId = null, embedded = fal
   const selectedScopeLabel = branches.find((branch) => branch.key === scope)?.label || scope;
   const visibleUsage = scope === '*'
     ? usage
-    : usage.filter((movement) => movement.from_location === scope);
+    : usage.filter((item) => item.branch_type === scope);
 
   return (
     <div className={embedded ? 'recipe-embedded' : 'admin-root'}>
@@ -295,7 +292,7 @@ export default function ProductRecipes({ initialProductId = null, embedded = fal
             <p>
               {isFranchiseAdmin
                 ? `Manage recipes for ${selectedScopeLabel}. Changes apply only to your franchise.`
-                : 'Link sellable products to ingredients and automatically deduct stock when sold.'}
+                : 'Manage recipes for calculating ingredient usage. Cashier stock links are separate.'}
             </p>
           </div>
           {!isFranchiseAdmin && (
@@ -523,7 +520,7 @@ export default function ProductRecipes({ initialProductId = null, embedded = fal
                   );
                 })}
                 <div className="recipe-stock-note">
-                  Each sale deducts these quantities from the selling branch’s raw-material stock and records a stock movement.
+                  These recipes calculate ingredient usage from sales. Cashier links independently control stock deductions.
                 </div>
               </aside>
             </div>
@@ -531,27 +528,27 @@ export default function ProductRecipes({ initialProductId = null, embedded = fal
             <section className="recipe-usage glass-light">
               <div className="recipe-section-heading">
                 <div>
-                  <span className="recipe-eyebrow">MOST RECENT 100 MOVEMENTS</span>
+                  <span className="recipe-eyebrow">ALL SALES · CURRENT RECIPES</span>
                   <h3>Ingredient usage · {selectedScopeLabel}</h3>
+                  <p className="recipe-description">Past sales are recalculated when a recipe changes. Cancelled and unpaid takeaway orders are excluded.</p>
                 </div>
               </div>
               {visibleUsage.length === 0 ? (
-                <p className="recipe-empty">No recipe ingredient usage recorded for this scope yet.</p>
+                <p className="recipe-empty">No matching sales and recipes for this scope yet.</p>
               ) : (
                 <div className="recipe-table-wrap">
                   <table>
                     <thead>
-                      <tr><th>Date</th><th>Ingredient</th><th>Used by</th><th>Branch</th><th>Quantity</th><th>Order</th></tr>
+                      <tr><th>Product</th><th>Ingredient</th><th>Branch</th><th>Items sold</th><th>Calculated usage</th></tr>
                     </thead>
                     <tbody>
-                      {visibleUsage.map((movement) => (
-                        <tr key={movement.id}>
-                          <td>{new Date(movement.created_at).toLocaleString()}</td>
-                          <td>{movement.product_name}</td>
-                          <td>{movement.reason.replace('Product recipe sale: ', '')}</td>
-                          <td>{branchLabels[movement.from_location] || movement.from_location}</td>
-                          <td>{movement.qty} {rawMaterials.find((material) => material.id === movement.product_id)?.unit || ''}</td>
-                          <td>{movement.reference || '—'}</td>
+                      {visibleUsage.map((item) => (
+                        <tr key={`${item.branch_type}:${item.product_id}:${item.ingredient_id}`}>
+                          <td>{item.product_name}</td>
+                          <td>{item.ingredient_name}</td>
+                          <td>{branchLabels[item.branch_type] || item.branch_type}</td>
+                          <td>{item.items_sold}</td>
+                          <td>{item.quantity_used} {item.ingredient_unit}</td>
                         </tr>
                       ))}
                     </tbody>

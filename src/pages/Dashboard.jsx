@@ -3,25 +3,13 @@ import { supabase } from '../lib/supabase';
 import AdminSidebar from '../components/AdminSidebar';
 import { getProfile } from '../lib/auth';
 import { recipeAvailability, recipesForBranch } from '../lib/recipeStock';
+import { fetchAllRows } from '../lib/fetchAllRows';
 import {
   addCalendarDays,
   getBusinessDayTimestampRange,
   getCurrentBusinessDate,
   isWithinBusinessDayRange,
 } from '../lib/businessDay';
-
-const PAGE_SIZE = 500;
-
-async function fetchAllRows(createQuery) {
-  const rows = [];
-  for (let offset = 0; ; offset += PAGE_SIZE) {
-    const { data, error } = await createQuery().range(offset, offset + PAGE_SIZE - 1);
-    if (error) throw error;
-    const page = data || [];
-    rows.push(...page);
-    if (page.length < PAGE_SIZE) return rows;
-  }
-}
 
 function scopeToBranch(query, branch) {
   if (branch === 'all') return query;

@@ -433,7 +433,7 @@ export default function Products() {
         <section className="admin-content">
           {loadError && <p className="error" role="alert">{loadError}</p>}
           {recipeProductId && (
-            <section ref={recipeEditorRef} aria-label="Manage raw materials">
+            <section ref={recipeEditorRef} aria-label="Manage admin recipe">
               <ProductRecipes
                 key={recipeProductId}
                 initialProductId={recipeProductId}
@@ -685,8 +685,8 @@ export default function Products() {
                     {(!isFranchiseAdmin || (!p.is_raw && ['main', profile.branch].includes(p.branch_type || 'main'))) && (
                       <div className="prod-card-actions">
                         {!p.is_raw && (
-                          <button className="prod-edit-btn" onClick={() => setRecipeProductId(p.id)} aria-label={`Manage raw materials for ${p.name}`}>
-                            Manage raw materials
+                          <button className="prod-edit-btn" onClick={() => setRecipeProductId(p.id)} aria-label={`Manage admin recipe for ${p.name}`}>
+                            Manage admin recipe
                           </button>
                         )}
                         {!isFranchiseAdmin && (

@@ -2,8 +2,8 @@
 
 ## Recipe-backed stock
 
-Branch availability for a product with a recipe is the number of whole items
-that can be made from that branch's raw materials. Branch-specific recipes
+Branch availability for a product with cashier stock links is the number of whole items
+that can be made from that branch's raw materials. Branch-specific links
 override all-branches recipes. The products page sums branch availability
 separately from stored warehouse stock; update or distribute raw materials
 instead of editing derived branch quantities.
@@ -13,6 +13,11 @@ submission. Older reports without captured stock compare against current stock.
 Recipe-product wastage deducts the recipe ingredients, not separate product
 stock. Apply `supabase/migrations/20261223030000_day_end_product_stock.sql`
 before deploying the updated cashier day-end workflow.
+
+Apply `supabase/migrations/20261224010000_avoid_cashier_recipe_double_deduction.sql`
+with the current cashier app: normal cashier orders and edits adjust recipe stock
+in the app, while pending takeaway orders deduct it in the database. Older cashier
+versions that rely on the database trigger for normal orders must be updated first.
 
 This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
 
@@ -73,16 +78,19 @@ quantities, units, and unit prices to cashier expenses. It also lets a cashier
 record multiple petty-cash items in one transaction, deduct the combined total,
 and increase branch stock for selected products.
 
-Apply `supabase/migrations/20261220010000_product_recipes.sql` to enable product
-recipes. Admins can link sellable products to raw materials in **Product Recipes**,
-configure ingredient quantities for multiple products in one batch, using an
-all-branches recipe with optional branch-specific overrides. Set each raw
-material's stock unit in Products & Stock. New sales automatically deduct recipe
-quantities from the selling branch and record the ingredient usage in stock
-movements. To edit a product directly from Products & Stock, choose **Manage raw
-materials** on its product card; the recipe editor opens with that product selected.
-Batch saves are applied one product at a time; if a save fails, the editor reports
-which products were saved and retains the remaining drafts for correction or retry.
+Apply `supabase/migrations/20261224020000_separate_admin_recipes.sql` before
+deploying the updated admin app. It copies existing recipes into a separate admin
+recipe set; existing cashier links stay unchanged. Cashier links control stock
+deductions and availability. Admin recipes are editable in **Product Recipes**
+or via **Manage admin recipe** on a product card and do not deduct stock. Both
+sets support branch-specific overrides of all-branches entries.
+
+Admin ingredient usage is calculated from sales and the current admin recipes;
+editing a recipe therefore recalculates past usage. Cancelled orders and unpaid
+pending takeaways are excluded. Set each raw material's stock unit in Products &
+Stock. Batch saves are applied one product at a time; if a save fails, the editor
+reports which products were saved and retains the remaining drafts for correction
+or retry.
 
 In **Products & Stock**, select a saved category to see its existing products,
 or choose **Add a new category** and enter a new product. Categories are saved

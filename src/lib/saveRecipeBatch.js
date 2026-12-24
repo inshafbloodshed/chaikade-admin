@@ -3,7 +3,7 @@ export async function saveRecipeBatch(client, scope, products) {
 
   for (const product of products) {
     try {
-      const { error } = await client.rpc('save_product_recipe', {
+      const { error } = await client.rpc('save_admin_product_recipe', {
         p_branch_type: scope,
         p_product_id: product.id,
         p_ingredients: product.ingredients.map((item) => ({
