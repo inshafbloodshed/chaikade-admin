@@ -5,6 +5,7 @@ import { getProfile } from '../lib/auth';
 import { recipeAvailability, recipesForBranch } from '../lib/recipeStock';
 import { fetchAllRows } from '../lib/fetchAllRows';
 import { startDashboardLiveRefresh } from '../lib/dashboardLiveRefresh';
+import { isInCurrentPeriod, loadCurrentPeriods } from '../lib/currentPeriods';
 import {
   addCalendarDays,
   getBusinessDayTimestampRange,
@@ -115,8 +116,12 @@ export default function Dashboard() {
         ? currentProfile.branch
         : branchFilter;
 
-      const { startIso: fromIso, endExclusiveIso: toExclusiveIso } =
+      const { startIso: rangeStartIso, endExclusiveIso: toExclusiveIso } =
         getBusinessDayTimestampRange(fromDate, toDate);
+      const periods = followBusinessDay
+        ? await loadCurrentPeriods(supabase, getCurrentBusinessDate(), scopedBranch)
+        : null;
+      const fromIso = periods?.startIso || rangeStartIso;
 
       const rangeDays = Math.round(
         (Date.UTC(
@@ -206,7 +211,9 @@ export default function Dashboard() {
 
       if (requestId !== loadRequestRef.current) return;
       setDashboardError('');
-      setOrders(ordersData.filter((order) => isWithinRange(order, fromDate, toDate)).map((order) => ({
+      setOrders(ordersData.filter((order) => periods
+        ? isInCurrentPeriod(billTimestamp(order), order.branch_type, periods)
+        : isWithinRange(order, fromDate, toDate)).map((order) => ({
         ...order,
         branch_type: order.branch_type || 'main',
       })));
@@ -215,9 +222,9 @@ export default function Dashboard() {
         branch_type: order.branch_type || 'main',
       })));
       setProducts(productsData);
-      setWastage(wastageData.filter((item) =>
-        isWithinBusinessDayRange(item.created_at, fromDate, toDate)
-      ));
+      setWastage(wastageData.filter((item) => periods
+        ? isInCurrentPeriod(item.created_at, item.branch_type, periods)
+        : isWithinBusinessDayRange(item.created_at, fromDate, toDate)));
       setPettyCash(pettyCashData);
       setWarehouse(warehouseData);
       setBranchStock(branchStockData);
@@ -241,7 +248,7 @@ export default function Dashboard() {
     } finally {
       if (requestId === loadRequestRef.current) setLoading(false);
     }
-  }, [fromDate, toDate, branchFilter]);
+  }, [fromDate, toDate, branchFilter, followBusinessDay]);
 
   useEffect(() => {
     const stop = startDashboardLiveRefresh(supabase, () => loadData(false));
@@ -462,8 +469,9 @@ export default function Dashboard() {
             <h2>{profile?.role === 'franchise_admin' ? 'Franchise Dashboard' : 'Dashboard'}</h2>
             <p>
               {profile?.role === 'franchise_admin'
-                ? 'Live sales, stock, bills and petty cash for your franchise · business day 3 PM–3 AM'
-                : 'Live sales, stock, bills and petty cash across your branches · business day 3 PM–3 AM'}
+                ? 'Live sales, stock, bills and petty cash for your franchise'
+                : 'Live sales, stock, bills and petty cash across your branches'}
+              {' · Business date starts at 3 PM (3 AM–3 PM belongs to the previous day)'}
             </p>
           </div>
           <button className="dashboard-refresh" onClick={loadData} disabled={loading}>
@@ -519,7 +527,7 @@ export default function Dashboard() {
               ))}
             </select>
           </div>}
-          {profile?.role !== 'franchise_admin' && <button
+          <button
             className="filter-reset"
             onClick={() => {
               const currentDate = getCurrentBusinessDate();
@@ -527,19 +535,19 @@ export default function Dashboard() {
               setFollowBusinessDay(true);
               setTodayInput(currentDate);
               businessDateRef.current = currentDate;
-              if (fromDate === currentDate && toDate === currentDate && branchFilter === 'all') {
+              if (followBusinessDay && fromDate === currentDate && toDate === currentDate) {
                 loadData();
                 return;
               }
               setLoading(true);
               setFromDate(currentDate);
               setToDate(currentDate);
-              setBranchFilter('all');
             }}
           >
-            Current business day · All branches
-          </button>}
+            Current open period
+          </button>
         </div>
+        {followBusinessDay && <p>Showing transactions after each branch’s latest day-end. Stock and cash balances are retained.</p>}
 
         <section className="admin-content dashboard-content">
           {loading ? (

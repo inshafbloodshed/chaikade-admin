@@ -37,9 +37,7 @@ export function getCurrentBusinessDate(timestamp = new Date()) {
 }
 
 export function getBusinessDate(timestamp) {
-  const colomboDate = getColomboDate(timestamp);
-  if (colomboDate.getUTCHours() < 3) colomboDate.setUTCDate(colomboDate.getUTCDate() - 1);
-  return formatUtcDate(colomboDate);
+  return getCurrentBusinessDate(timestamp);
 }
 
 export function isDuringBusinessHours(timestamp) {
@@ -48,7 +46,6 @@ export function isDuringBusinessHours(timestamp) {
 }
 
 export function isWithinBusinessDayRange(timestamp, fromDate, toDate) {
-  if (!isDuringBusinessHours(timestamp)) return false;
   const businessDate = getBusinessDate(timestamp);
   return businessDate >= fromDate && businessDate <= toDate;
 }
@@ -56,6 +53,6 @@ export function isWithinBusinessDayRange(timestamp, fromDate, toDate) {
 export function getBusinessDayTimestampRange(fromDate, toDate = fromDate) {
   return {
     startIso: dateAtColomboHour(fromDate, 15),
-    endExclusiveIso: dateAtColomboHour(addCalendarDays(toDate, 1), 3),
+    endExclusiveIso: dateAtColomboHour(addCalendarDays(toDate, 1), 15),
   };
 }

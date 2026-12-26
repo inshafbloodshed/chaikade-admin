@@ -1,10 +1,12 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import AdminSidebar from '../components/AdminSidebar';
 import { getProfile } from '../lib/auth';
 import { fetchAllRows } from '../lib/fetchAllRows';
 import { calculatePurchaseProfit } from '../lib/purchaseProfit';
+import { isInCurrentPeriod, loadCurrentPeriods } from '../lib/currentPeriods';
+import { startDashboardLiveRefresh } from '../lib/dashboardLiveRefresh';
 import {
   addCalendarDays,
   getBusinessDayTimestampRange,
@@ -17,14 +19,17 @@ const DEFAULT_ROYALTY_RATE = 5; // percent fallback
 export default function Reports() {
   const navigate = useNavigate();
   const initialBusinessDate = getCurrentBusinessDate();
-  const [fromDate, setFromDate] = useState(() => addCalendarDays(initialBusinessDate, -30));
+  const [fromDate, setFromDate] = useState(initialBusinessDate);
   const [toDate, setToDate] = useState(initialBusinessDate);
+  const [currentPeriod, setCurrentPeriod] = useState(true);
   const [branchFilter, setBranchFilter] = useState('all');
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
   const [expenseLoadError, setExpenseLoadError] = useState('');
   const [ordersLoadError, setOrdersLoadError] = useState('');
   const [purchasesLoadError, setPurchasesLoadError] = useState('');
+  const [reportLoadError, setReportLoadError] = useState('');
+  const loadRequestRef = useRef(0);
 
   const [orders, setOrders] = useState([]);
   const [orderItems, setOrderItems] = useState([]);
@@ -57,17 +62,25 @@ export default function Reports() {
   const [royaltyError, setRoyaltyError] = useState('');
 
   // ---- Load ----
-  const loadData = useCallback(async () => {
-    setLoading(true);
+  const loadData = useCallback(async (showLoader = true) => {
+    if (showLoader) setLoading(true);
+    const requestId = ++loadRequestRef.current;
+    try {
+    if (!fromDate || !toDate || fromDate > toDate) throw new Error('Choose a valid business-date range.');
     const currentProfile = await getProfile(true);
+    if (requestId !== loadRequestRef.current) return;
     setProfile(currentProfile);
     const scopedBranch =
       currentProfile?.role === 'franchise_admin'
         ? currentProfile.branch
         : branchFilter;
 
-    const { startIso: fromIso, endExclusiveIso: toIso } =
+    const { startIso: rangeStartIso, endExclusiveIso: toIso } =
       getBusinessDayTimestampRange(fromDate, toDate);
+    const periods = currentPeriod
+      ? await loadCurrentPeriods(supabase, getCurrentBusinessDate(), scopedBranch)
+      : null;
+    const fromIso = periods?.startIso || rangeStartIso;
 
     const createOrdersQuery = () => {
       let query = supabase
@@ -87,19 +100,22 @@ export default function Reports() {
       .from('petty_cash_expenses')
       .select('*')
       .gte('created_at', fromIso)
-      .lt('created_at', toIso);
+      .lt('created_at', toIso)
+      .order('id', { ascending: true });
     let wastageQ = supabase
       .from('wastage')
       .select('*')
       .gte('created_at', fromIso)
-      .lt('created_at', toIso);
+      .lt('created_at', toIso)
+      .order('id', { ascending: true });
     const createExpensesQuery = () => {
       let query = supabase
         .from('other_expenses')
-        .select('branch_type, expense_date, amount')
-        .gte('expense_date', fromDate)
-        .lte('expense_date', toDate)
+        .select('branch_type, expense_date, created_at, amount')
         .order('id', { ascending: true });
+      query = periods
+        ? query.gte('created_at', fromIso).lt('created_at', toIso)
+        : query.gte('expense_date', fromDate).lte('expense_date', toDate);
       if (scopedBranch !== 'all') {
         query = query.eq('branch_type', scopedBranch);
       }
@@ -109,9 +125,10 @@ export default function Reports() {
       let query = supabase
         .from('purchases')
         .select('*, purchase_items(*)')
-        .gte('purchase_date', fromDate)
-        .lte('purchase_date', toDate)
         .order('id', { ascending: true });
+      query = periods
+        ? query.gte('created_at', fromIso).lt('created_at', toIso)
+        : query.gte('purchase_date', fromDate).lte('purchase_date', toDate);
       if (scopedBranch === 'main') {
         query = query.or('branch_type.eq.main,branch_type.is.null');
       } else if (scopedBranch !== 'all') {
@@ -122,15 +139,17 @@ export default function Reports() {
     let royaltyQ = supabase
       .from('royalty_payments')
       .select('*')
-      .gte('payment_date', fromDate)
-      .lte('payment_date', toDate)
-      .order('payment_date', { ascending: false });
+      .order('payment_date', { ascending: false })
+      .order('id', { ascending: true });
     let royalDuesQ = supabase
       .from('royalty_dues')
       .select('*')
-      .gte('day_date', fromDate)
-      .lte('day_date', toDate)
-      .order('day_date', { ascending: true });
+      .order('day_date', { ascending: true })
+      .order('id', { ascending: true });
+    if (!periods) {
+      royaltyQ = royaltyQ.gte('payment_date', fromDate).lte('payment_date', toDate);
+      royalDuesQ = royalDuesQ.gte('day_date', fromDate).lte('day_date', toDate);
+    }
 
     if (scopedBranch !== 'all') {
       if (scopedBranch === 'main') {
@@ -159,22 +178,28 @@ export default function Reports() {
 
     const [
       { data: ordersData, error: ordersError },
-      { data: pettyData },
-      { data: wastageData },
+      { data: pettyData, error: pettyError },
+      { data: wastageData, error: wastageError },
       { data: otherExpensesData, error: otherExpensesError },
       { data: purchasesData, error: purchasesError },
       { data: productsData },
       { data: cashiersData },
-      { data: royaltyData },
-      { data: royalDuesData },
+      { data: royaltyData, error: royaltyError },
+      { data: royalDuesData, error: royaltyDuesError },
       { data: franchiseData },
     ] = await Promise.all([
       fetchAllRows(createOrdersQuery).then(
         (data) => ({ data, error: null }),
         (error) => ({ data: null, error })
       ),
-      pettyQ,
-      wastageQ,
+      fetchAllRows(() => pettyQ).then(
+        (data) => ({ data, error: null }),
+        (error) => ({ data: null, error })
+      ),
+      fetchAllRows(() => wastageQ).then(
+        (data) => ({ data, error: null }),
+        (error) => ({ data: null, error })
+      ),
       fetchAllRows(createExpensesQuery).then(
         (data) => ({ data, error: null }),
         (error) => ({ data: null, error })
@@ -185,23 +210,44 @@ export default function Reports() {
       ),
       supabase.from('products').select('*'),
       cashiersQuery,
-      royaltyQ,
-      royalDuesQ,
+      fetchAllRows(() => royaltyQ).then(
+        (data) => ({ data, error: null }),
+        (error) => ({ data: null, error })
+      ),
+      fetchAllRows(() => royalDuesQ).then(
+        (data) => ({ data, error: null }),
+        (error) => ({ data: null, error })
+      ),
       franchisesQuery,
     ]);
+    if (requestId !== loadRequestRef.current) return;
+    if (pettyError || wastageError || royaltyError || royaltyDuesError) {
+      throw pettyError || wastageError || royaltyError || royaltyDuesError;
+    }
     setOrdersLoadError(ordersError ? `Unable to load sales: ${ordersError.message}` : '');
     setPurchasesLoadError(purchasesError ? `Unable to load GRN purchases: ${purchasesError.message}` : '');
     const businessOrders = (ordersData || [])
       .map((order) => order.pending_takeaway
         ? { ...order, created_at: order.updated_at }
         : order)
-      .filter((order) => isWithinBusinessDayRange(order.created_at, fromDate, toDate));
+      .filter((order) => periods
+        ? isInCurrentPeriod(order.created_at, order.branch_type, periods)
+        : isWithinBusinessDayRange(order.created_at, fromDate, toDate));
     const businessPettyData = (pettyData || []).filter((expense) =>
-      isWithinBusinessDayRange(expense.created_at, fromDate, toDate)
+      periods ? isInCurrentPeriod(expense.created_at, expense.branch_type, periods)
+        : isWithinBusinessDayRange(expense.created_at, fromDate, toDate)
     );
     const businessWastageData = (wastageData || []).filter((item) =>
-      isWithinBusinessDayRange(item.created_at, fromDate, toDate)
+      periods ? isInCurrentPeriod(item.created_at, item.branch_type, periods)
+        : isWithinBusinessDayRange(item.created_at, fromDate, toDate)
     );
+    const businessPurchases = (purchasesData || []).filter((purchase) =>
+      !periods || isInCurrentPeriod(purchase.created_at, purchase.branch_type, periods)
+    );
+    const businessOtherExpenses = (otherExpensesData || []).filter((expense) =>
+      !periods || isInCurrentPeriod(expense.created_at, expense.branch_type, periods)
+    );
+    setReportLoadError('');
     setExpenseLoadError(
       otherExpensesError
         ? `Unable to load expenses: ${otherExpensesError.message}`
@@ -225,7 +271,7 @@ export default function Reports() {
 
     // Flatten purchase_items
     const pi = [];
-    (purchasesData || []).forEach((p) => {
+    businessPurchases.forEach((p) => {
       (p.purchase_items || []).forEach((it) => {
         pi.push({
           ...it,
@@ -238,11 +284,11 @@ export default function Reports() {
 
     setOrders(businessOrders);
     setOrderItems(oi);
-    setPurchases(purchasesData || []);
+    setPurchases(businessPurchases);
     setPurchaseItems(pi);
     setPettyExpenses(businessPettyData);
     setWastage(businessWastageData);
-    setOtherExpenses(otherExpensesData || []);
+    setOtherExpenses(businessOtherExpenses);
     setProducts(productsData || []);
     setCashiers(cashiersData || []);
     setRoyaltyPayments(royaltyData || []);
@@ -274,12 +320,36 @@ export default function Reports() {
       Array.from(map.entries()).map(([key, label]) => ({ key, label }))
     );
 
-    setLoading(false);
-  }, [fromDate, toDate, branchFilter]);
+    } catch (error) {
+      if (requestId === loadRequestRef.current) setReportLoadError(`Unable to load report: ${error.message}`);
+    } finally {
+      if (requestId === loadRequestRef.current) setLoading(false);
+    }
+  }, [fromDate, toDate, branchFilter, currentPeriod]);
 
   useEffect(() => {
-    loadData();
+    setLoading(true);
+    const stop = startDashboardLiveRefresh(supabase, () => loadData(false));
+    return () => {
+      stop();
+      loadRequestRef.current += 1;
+    };
   }, [loadData]);
+
+  useEffect(() => {
+    if (!currentPeriod) return;
+    const syncDate = () => {
+      const date = getCurrentBusinessDate();
+      setFromDate((previous) => previous === date ? previous : date);
+      setToDate((previous) => previous === date ? previous : date);
+    };
+    const interval = setInterval(syncDate, 15000);
+    document.addEventListener('visibilitychange', syncDate);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', syncDate);
+    };
+  }, [currentPeriod]);
 
   const branchOptions = useMemo(
     () => [{ key: 'all', label: 'All Branches' }, ...allBranches],
@@ -458,6 +528,7 @@ export default function Reports() {
 
   const presetRange = (days) => {
     const to = getCurrentBusinessDate();
+    setCurrentPeriod(false);
     setFromDate(addCalendarDays(to, -(days - 1)));
     setToDate(to);
   };
@@ -503,7 +574,9 @@ export default function Reports() {
         .filter(
           (d) =>
             d.branch_type === royaltyForm.branch_type &&
-            d.status === 'pending'
+            d.status === 'pending' &&
+            d.day_date >= royaltyForm.period_from &&
+            d.day_date <= royaltyForm.period_to
         )
         .sort((a, b) => new Date(a.day_date) - new Date(b.day_date));
 
@@ -544,13 +617,13 @@ export default function Reports() {
           <div>
             <h2>Profit & Loss Report</h2>
             <p>
-              {fromDate} → {toDate} ·{' '}
+              {currentPeriod ? 'Current open period' : `${fromDate} → ${toDate}`} ·{' '}
               {isFranchiseAdmin
                 ? franchiseDisplay(profile.branch)
                 : branchFilter === 'all'
                 ? 'All Branches'
                 : branchFilter}
-              {' · Business day 3 PM–3 AM'}
+              {' · Business date starts at 3 PM; morning belongs to the previous day'}
             </p>
           </div>
         </header>
@@ -562,7 +635,7 @@ export default function Reports() {
             <input
               type="date"
               value={fromDate}
-              onChange={(e) => setFromDate(e.target.value)}
+              onChange={(e) => { setCurrentPeriod(false); setFromDate(e.target.value); }}
             />
           </div>
           <div className="filter-group">
@@ -570,7 +643,7 @@ export default function Reports() {
             <input
               type="date"
               value={toDate}
-              onChange={(e) => setToDate(e.target.value)}
+              onChange={(e) => { setCurrentPeriod(false); setToDate(e.target.value); }}
             />
           </div>
           {!isFranchiseAdmin && <div className="filter-group">
@@ -587,6 +660,14 @@ export default function Reports() {
             </select>
           </div>}
           <div className="report-presets">
+            <button className="filter-reset" onClick={() => {
+              const date = getCurrentBusinessDate();
+              setFromDate(date);
+              setToDate(date);
+              setCurrentPeriod(true);
+            }}>
+              Current open period
+            </button>
             <button className="filter-reset" onClick={() => presetRange(1)}>
               Business day
             </button>
@@ -600,6 +681,8 @@ export default function Reports() {
         </div>
 
         <section className="admin-content">
+          {currentPeriod && <p>Transactions start after each branch’s latest day-end. Royalty history remains visible.</p>}
+          {reportLoadError && <div className="error" role="alert">{reportLoadError}</div>}
           {ordersLoadError && (
             <div className="error" role="alert">{ordersLoadError}. Check the pending takeaway migration and reload the report.</div>
           )}
@@ -614,7 +697,7 @@ export default function Reports() {
               <span>⏳</span>
               <h3>Loading report…</h3>
             </div>
-          ) : !ordersLoadError && !purchasesLoadError && !expenseLoadError && (
+          ) : !reportLoadError && !ordersLoadError && !purchasesLoadError && !expenseLoadError && (
             <>
               {/* Top summary */}
               <div className="stat-grid" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>

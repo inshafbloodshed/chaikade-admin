@@ -229,7 +229,7 @@ export default function PettyCashAdmin() {
         <header className="admin-header">
           <div>
             <h2>Petty Cash</h2>
-            <p>Balance per branch, expenses, and reimbursements · business day 3 PM–3 AM</p>
+            <p>Balance per branch, expenses, and reimbursements · business date starts at 3 PM</p>
           </div>
           <button type="button" className="admin-refresh-btn" onClick={() => openReimburse(selectedBranch !== 'all' ? selectedBranch : 'main')}>
             💵 Reimburse

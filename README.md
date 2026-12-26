@@ -5,7 +5,16 @@
 Apply `supabase/migrations/20261224040000_dashboard_realtime.sql` to enable
 live dashboard updates. The dashboard also refreshes every 15 seconds when
 realtime is unavailable and when rows are deleted. Sales and billing history
-continue to show completed bills in the selected business-date range.
+default to the open period since each branch's latest day-end. The Profit &
+Loss report defaults to the same period; choosing dates shows historical data.
+If a branch has no day-end, the current business date is used. Inventory and
+cash balances are not reset, and royalty history remains visible in the open
+period. An all-branches view uses each branch's own day-end.
+
+Business dates begin at 3 PM in Sri Lanka. Business normally runs until 3 AM;
+transactions between 3 AM and the next 3 PM remain on the previous business date.
+In the open-period report, purchases and other expenses are included according
+to when they were recorded; historical filters use their selected dates.
 
 ## Recipe-backed stock
 

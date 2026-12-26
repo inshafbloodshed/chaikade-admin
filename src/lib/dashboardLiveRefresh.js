@@ -1,5 +1,12 @@
 const DASHBOARD_TABLES = [
   'orders',
+  'day_end',
+  'purchases',
+  'purchase_items',
+  'petty_cash_expenses',
+  'other_expenses',
+  'royalty_dues',
+  'royalty_payments',
   'order_items',
   'wastage',
   'petty_cash',
