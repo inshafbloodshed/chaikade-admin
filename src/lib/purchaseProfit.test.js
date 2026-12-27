@@ -53,3 +53,11 @@ test('cash available deducts expenses, COGS, card sales and online sales from to
   });
   assert.equal(calculateCashAvailable([], 120).cashAvailable, -120);
 });
+
+test('opening balance increases estimated cash without changing profit', () => {
+  const orders = [{ payment_method: 'Cash', total: 100 }, { payment_method: 'Card', total: 50 }];
+  const profit = calculatePurchaseProfit(150, [{ total_amount: 40 }], 20);
+  assert.equal(calculateCashAvailable(orders, profit.totalExpenses, 75.5).cashAvailable, 115.5);
+  assert.equal(profit.netProfit, 90);
+  assert.equal(calculateCashAvailable([], 120, 25).cashAvailable, -95);
+});

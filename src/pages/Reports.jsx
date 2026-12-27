@@ -6,6 +6,7 @@ import { fetchAllRows } from '../lib/fetchAllRows';
 import { calculatePurchaseProfit, calculateCashAvailable } from '../lib/purchaseProfit';
 import { isInCurrentPeriod, loadCurrentPeriods } from '../lib/currentPeriods';
 import { startDashboardLiveRefresh } from '../lib/dashboardLiveRefresh';
+import { getReportOpeningBalanceKey } from '../lib/reportOpeningBalance';
 import './Reports.css';
 import {
   addCalendarDays,
@@ -15,9 +16,63 @@ import {
 } from '../lib/businessDay';
 
 const REPORT_REFRESH_OPTIONS = {
-  tables: ['orders', 'order_items', 'purchases', 'purchase_items', 'petty_cash_expenses', 'other_expenses', 'wastage', 'day_end'],
+  tables: ['orders', 'order_items', 'purchases', 'purchase_items', 'petty_cash_expenses', 'other_expenses', 'wastage', 'day_end', 'report_opening_balances'],
   events: ['INSERT', 'UPDATE', 'DELETE'],
 };
+
+function OpeningBalanceForm({ periodKey, amount, onSaved }) {
+  const [draft, setDraft] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const value = draft ?? (amount === null ? '' : String(amount));
+
+  const save = async (event) => {
+    event.preventDefault();
+    if (!/^\d{1,10}(\.\d{1,2})?$/.test(value)) {
+      setError('Enter an amount from 0 to 9999999999.99 with at most two decimal places.');
+      return;
+    }
+    setError('');
+    setSuccess('');
+    setSaving(true);
+    try {
+      const { error: saveError } = await supabase.from('report_opening_balances').upsert({
+        period_key: periodKey,
+        amount: Number(value),
+        updated_at: new Date().toISOString(),
+      });
+      if (saveError) throw saveError;
+      await onSaved();
+      setDraft(null);
+      setSuccess('Opening balance saved.');
+    } catch (saveError) {
+      setError(`Unable to save opening balance: ${saveError.message}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <form className="panel glass-light reports-opening-balance" onSubmit={save}>
+      <div>
+        <h4>Opening cash balance</h4>
+        <p>Set the cash at the start of this exact period. Other date ranges and open periods have separate balances; no balance is carried forward automatically.</p>
+        {amount === null && <p>No balance saved for this period; the estimate uses Rs. 0.00.</p>}
+      </div>
+      <div className="reports-opening-controls">
+        <div className="filter-group">
+          <label htmlFor="report-opening-balance">Opening balance (Rs.)</label>
+          <input id="report-opening-balance" type="number" min="0" max="9999999999.99" step="0.01" required disabled={saving} value={value}
+            onChange={(event) => { setDraft(event.target.value); setSuccess(''); }} />
+        </div>
+        <button className="reports-refresh" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save balance'}</button>
+      </div>
+      {error && <div className="error" role="alert">{error}</div>}
+      {success && <p role="status">{success}</p>}
+    </form>
+  );
+}
 
 export default function Reports() {
   const initialBusinessDate = getCurrentBusinessDate();
@@ -33,6 +88,8 @@ export default function Reports() {
   const [purchasesLoadError, setPurchasesLoadError] = useState('');
   const [reportLoadError, setReportLoadError] = useState('');
   const loadRequestRef = useRef(0);
+  const loadDataRef = useRef(null);
+  const [openingBalance, setOpeningBalance] = useState({ key: '', amount: null });
 
   const [orders, setOrders] = useState([]);
   const [orderItems, setOrderItems] = useState([]);
@@ -68,6 +125,9 @@ export default function Reports() {
       ? await loadCurrentPeriods(supabase, getCurrentBusinessDate(), scopedBranch)
       : null;
     const fromIso = periods?.startIso || rangeStartIso;
+    const openingKey = currentProfile.role === 'admin'
+      ? getReportOpeningBalanceKey(fromDate, toDate, periods)
+      : '';
 
     const createOrdersQuery = () => {
       let query = supabase
@@ -135,6 +195,7 @@ export default function Reports() {
       { data: wastageData, error: wastageError },
       { data: otherExpensesData, error: otherExpensesError },
       { data: purchasesData, error: purchasesError },
+      { data: openingData, error: openingError },
     ] = await Promise.all([
       fetchAllRows(createOrdersQuery).then(
         (data) => ({ data, error: null }),
@@ -156,10 +217,13 @@ export default function Reports() {
         (data) => ({ data, error: null }),
         (error) => ({ data: null, error })
       ),
+      openingKey
+        ? supabase.from('report_opening_balances').select('amount').eq('period_key', openingKey).maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
     ]);
     if (requestId !== loadRequestRef.current) return;
-    if (pettyError || wastageError) {
-      throw pettyError || wastageError;
+    if (pettyError || wastageError || openingError) {
+      throw pettyError || wastageError || openingError;
     }
     setOrdersLoadError(ordersError ? `Unable to load sales: ${ordersError.message}` : '');
     setPurchasesLoadError(purchasesError ? `Unable to load GRN purchases: ${purchasesError.message}` : '');
@@ -226,6 +290,7 @@ export default function Reports() {
     setPettyExpenses(businessPettyData);
     setWastage(businessWastageData);
     setOtherExpenses(businessOtherExpenses);
+    setOpeningBalance({ key: openingKey, amount: openingData ? Number(openingData.amount) : null });
     if (!ordersError && !purchasesError && !otherExpensesError) setLastUpdated(new Date());
     } catch (error) {
       if (requestId === loadRequestRef.current) setReportLoadError(`Unable to load report: ${error.message}`);
@@ -238,6 +303,7 @@ export default function Reports() {
   }, [fromDate, toDate, currentPeriod]);
 
   useEffect(() => {
+    loadDataRef.current = loadData;
     setLoading(true);
     setLastUpdated(null);
     const stop = startDashboardLiveRefresh(supabase, () => loadData(false), REPORT_REFRESH_OPTIONS);
@@ -314,7 +380,7 @@ export default function Reports() {
     const { cogs, grossProfit, totalExpenses, netProfit } =
       calculatePurchaseProfit(revenue, purchases, operatingExpenses);
     const grossMarginPct = revenue > 0 ? (grossProfit / revenue) * 100 : 0;
-    const { paymentSales, cashAvailable } = calculateCashAvailable(orders, totalExpenses);
+    const { paymentSales, cashAvailable } = calculateCashAvailable(orders, totalExpenses, openingBalance.amount ?? 0);
 
     const paymentBreakdown = {};
     orders.forEach((o) => {
@@ -374,7 +440,7 @@ export default function Reports() {
       orderCount: orders.length,
       itemCount: orderItems.reduce((s, i) => s + Number(i.qty || 0), 0),
     };
-  }, [orders, orderItems, wastage, pettyExpenses, otherExpenses, purchases, productCostMap]);
+  }, [orders, orderItems, wastage, pettyExpenses, otherExpenses, purchases, productCostMap, openingBalance]);
 
   const presetRange = (days) => {
     const to = getCurrentBusinessDate();
@@ -481,6 +547,10 @@ export default function Reports() {
             </div>
           ) : !reportLoadError && !ordersLoadError && !purchasesLoadError && !expenseLoadError && (
             <>
+              {!isFranchiseAdmin && openingBalance.key && (
+                <OpeningBalanceForm key={openingBalance.key} periodKey={openingBalance.key} amount={openingBalance.amount}
+                  onSaved={() => loadDataRef.current(false)} />
+              )}
               {/* Top summary */}
               <div className="reports-section-heading">
                 <div>
@@ -540,16 +610,17 @@ export default function Reports() {
                   <span className={`stat-value ${report.cashAvailable >= 0 ? 'green' : 'red'}`}>
                     Rs. {report.cashAvailable.toFixed(2)}
                   </span>
-                  <span className="stat-sub">After expenses, COGS, card and online sales</span>
+                  <span className="stat-sub">{isFranchiseAdmin ? 'After expenses, COGS, card and online sales' : 'Opening balance plus sales, after deductions'}</span>
                 </div>
               </div>
               <p className="reports-period-note">
-                This estimate excludes opening cash and other drawer movements, and treats all expenses and estimated wastage as drawer deductions. It is not a physical cash count.
+                {isFranchiseAdmin ? 'This estimate excludes opening cash and other drawer movements' : 'This estimate includes the selected period’s opening balance but excludes other drawer movements'}, and treats all expenses and estimated wastage as drawer deductions. It is not a physical cash count.
                 {report.paymentSales.other !== 0 && ` Sales using other payment methods (Rs. ${report.paymentSales.other.toFixed(2)}) are included in this estimate.`}
               </p>
 
               <div className="reports-cash-calculation panel glass-light">
                 <h4>Cash available calculation</h4>
+                {!isFranchiseAdmin && <div><span>Opening cash balance</span><strong>Rs. {(openingBalance.amount ?? 0).toFixed(2)}</strong></div>}
                 <div><span>Total sales</span><strong>Rs. {report.revenue.toFixed(2)}</strong></div>
                 <div><span>Less: operating expenses</span><strong>− Rs. {report.operatingExpenses.toFixed(2)}</strong></div>
                 <div><span>Less: COGS</span><strong>− Rs. {report.cogs.toFixed(2)}</strong></div>
@@ -646,6 +717,12 @@ export default function Reports() {
                       <td>Less: Online Sales</td>
                       <td>− Rs. {report.paymentSales.online.toFixed(2)}</td>
                     </tr>
+                    {!isFranchiseAdmin && (
+                      <tr>
+                        <td>Add: Opening Cash Balance</td>
+                        <td>Rs. {(openingBalance.amount ?? 0).toFixed(2)}</td>
+                      </tr>
+                    )}
                     <tr className="pl-final">
                       <td>Estimated Cash Available</td>
                       <td className={report.cashAvailable >= 0 ? 'green' : 'red'}>

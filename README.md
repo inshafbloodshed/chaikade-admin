@@ -97,10 +97,18 @@ as cost of goods. The admin report shows the main branch; franchise users see
 their own branch. Gross profit is sales minus GRN totals. Wastage remains a
 separate estimated expense and may overlap with purchased stock. Product-level
 profit is an estimate and does not reconcile to the GRN-based total. Estimated
-cash available is total sales minus operating expenses, GRN totals, card sales,
-and online sales. It excludes opening cash and other drawer movements, and
+cash available is opening cash plus total sales minus operating expenses, GRN
+totals, card sales, and online sales. It excludes other drawer movements, and
 treats all expenses and estimated wastage as drawer deductions; it is not a
 physical cash count. Sales using other payment methods remain in the estimate.
+
+Apply `supabase/migrations/20261227010000_report_opening_balances.sql` before
+deploying this report. Main admins can save opening cash separately for each
+exact date range or current open period. An open period is identified by its
+latest day-end, or by its business date when there is no day-end. Balances are
+not carried forward or shared between overlapping ranges; an unset balance is
+shown and treated as zero. Opening cash changes estimated cash available, not
+revenue, expenses, or profit. Franchise reports do not include opening cash.
 
 The migration `20261218050000_cashier_itemized_expenses.sql` adds item
 quantities, units, and unit prices to cashier expenses. It also lets a cashier
