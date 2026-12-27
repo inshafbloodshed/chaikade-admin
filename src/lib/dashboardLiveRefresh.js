@@ -19,7 +19,7 @@ const DASHBOARD_TABLES = [
 
 let nextChannelId = 0;
 
-export function startDashboardLiveRefresh(supabase, refresh) {
+export function startDashboardLiveRefresh(supabase, refresh, options = {}) {
   let stopped = false;
   let running = false;
   let queued = false;
@@ -54,8 +54,8 @@ export function startDashboardLiveRefresh(supabase, refresh) {
   };
 
   let channel = supabase.channel(`dashboard-live-${++nextChannelId}`);
-  for (const table of DASHBOARD_TABLES) {
-    for (const event of ['INSERT', 'UPDATE']) {
+  for (const table of options.tables || DASHBOARD_TABLES) {
+    for (const event of options.events || ['INSERT', 'UPDATE']) {
       channel = channel.on('postgres_changes', { event, schema: 'public', table }, schedule);
     }
   }

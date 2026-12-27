@@ -1,4 +1,4 @@
--- Run after the dashboard realtime migration.
+-- Run after the dashboard and report realtime migrations.
 DO $test$
 DECLARE
   missing_tables text;
@@ -7,7 +7,8 @@ BEGIN
   INTO missing_tables
   FROM unnest(ARRAY[
     'orders', 'order_items', 'wastage', 'petty_cash', 'products',
-    'warehouse_stock', 'branch_stock', 'franchise_branches', 'product_recipes'
+    'warehouse_stock', 'branch_stock', 'franchise_branches', 'product_recipes',
+    'day_end', 'purchases', 'purchase_items', 'petty_cash_expenses', 'other_expenses'
   ]) AS required(table_name)
   WHERE NOT EXISTS (
     SELECT 1 FROM pg_publication_tables

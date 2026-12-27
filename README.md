@@ -3,13 +3,16 @@
 ## Live dashboard
 
 Apply `supabase/migrations/20261224040000_dashboard_realtime.sql` to enable
-live dashboard updates. The dashboard also refreshes every 15 seconds when
-realtime is unavailable and when rows are deleted. Sales and billing history
+live dashboard updates, and `supabase/migrations/20261224050000_report_realtime.sql`
+to include report purchases, expenses, and day-end changes. The dashboard and
+report also refresh every 15 seconds when realtime is unavailable. The report
+offers a manual refresh and displays the time of its last successful update.
+Sales and billing history
 default to the open period since each branch's latest day-end. The Profit &
 Loss report defaults to the same period; choosing dates shows historical data.
 If a branch has no day-end, the current business date is used. Inventory and
-cash balances are not reset, and royalty history remains visible in the open
-period. An all-branches view uses each branch's own day-end.
+cash balances are not reset. The dashboard's all-branches view uses each
+branch's own day-end.
 
 Business dates begin at 3 PM in Sri Lanka. Business normally runs until 3 AM;
 transactions between 3 AM and the next 3 PM remain on the previous business date.
@@ -89,17 +92,30 @@ transaction. The admin Profit & Loss report shows the calculation as total
 sales minus total expenses (cost of goods sold, petty cash, material expenses,
 and wastage) equals profit.
 
-The report treats the full total of each GRN in the selected purchase-date and
-branch filters as cost of goods. This includes older GRNs in the selected period.
-All Branches includes warehouse GRNs; individual branch filters include only
-GRNs for that branch. Gross profit is sales minus GRN totals. Wastage remains a
+The report treats the full total of each GRN in the selected period and branch
+as cost of goods. The admin report shows the main branch; franchise users see
+their own branch. Gross profit is sales minus GRN totals. Wastage remains a
 separate estimated expense and may overlap with purchased stock. Product-level
-profit is an estimate and does not reconcile to the GRN-based total.
+profit is an estimate and does not reconcile to the GRN-based total. Estimated
+cash available is total sales minus operating expenses, GRN totals, card sales,
+and online sales. It excludes opening cash and other drawer movements, and
+treats all expenses and estimated wastage as drawer deductions; it is not a
+physical cash count. Sales using other payment methods remain in the estimate.
 
 The migration `20261218050000_cashier_itemized_expenses.sql` adds item
 quantities, units, and unit prices to cashier expenses. It also lets a cashier
-record multiple petty-cash items in one transaction, deduct the combined total,
-and increase branch stock for selected products.
+record multiple petty-cash items in one transaction and increase branch stock
+for selected products.
+
+Apply `20261224060000_sales_funded_petty_expenses.sql` before deploying the
+updated admin and cashier apps. Petty-cash expenses are funded from sales and
+included once in report operating expenses; recording them does not require or
+change a separate petty-cash balance. Expenses can make the report's estimated
+cash available negative. The admin app no longer offers top-ups, but retains
+historical reimbursements for reference. Deploy the updated cashier app to every
+device: older versions may still display the obsolete balance and misinterpret
+the updated expense function's return value. Older admin versions may still offer
+top-ups, so replace those deployments as well.
 
 Apply `supabase/migrations/20261224020000_separate_admin_recipes.sql` before
 deploying the updated admin app. It copies existing recipes into a separate admin

@@ -93,7 +93,7 @@ export default function Dashboard() {
   const [prevOrders, setPrevOrders] = useState([]);
   const [products, setProducts] = useState([]);
   const [wastage, setWastage] = useState([]);
-  const [pettyCash, setPettyCash] = useState([]);
+  const [pettyExpenses, setPettyExpenses] = useState([]);
   const [allBranches, setAllBranches] = useState([]);
   const [warehouse, setWarehouse] = useState([]);
   const [branchStock, setBranchStock] = useState([]);
@@ -162,8 +162,13 @@ export default function Dashboard() {
           .order('id', { ascending: true }),
         scopedBranch
       );
-      const createPettyCashQuery = () => scopeToBranch(
-        supabase.from('petty_cash').select('*').order('branch_type', { ascending: true }),
+      const createPettyExpensesQuery = () => scopeToBranch(
+        supabase.from('petty_cash_expenses')
+          .select('id, branch_type, amount, created_at')
+          .eq('expense_type', 'petty_cash')
+          .gte('created_at', fromIso)
+          .lt('created_at', toExclusiveIso)
+          .order('id', { ascending: true }),
         scopedBranch
       );
       const createBranchStockQuery = () => scopeToBranch(
@@ -190,7 +195,7 @@ export default function Dashboard() {
         prevOrdersData,
         productsData,
         wastageData,
-        pettyCashData,
+        pettyExpensesData,
         warehouseData,
         branchStockData,
         branchData,
@@ -200,7 +205,7 @@ export default function Dashboard() {
         fetchAllRows(() => createOrdersQuery(previousStartIso, previousEndIso)),
         fetchAllRows(() => supabase.from('products').select('*').order('id', { ascending: true })),
         fetchAllRows(createWastageQuery),
-        fetchAllRows(createPettyCashQuery),
+        fetchAllRows(createPettyExpensesQuery),
         currentProfile?.role === 'franchise_admin'
           ? Promise.resolve([])
           : fetchAllRows(() => supabase.from('warehouse_stock').select('*').order('product_id', { ascending: true })),
@@ -225,7 +230,9 @@ export default function Dashboard() {
       setWastage(wastageData.filter((item) => periods
         ? isInCurrentPeriod(item.created_at, item.branch_type, periods)
         : isWithinBusinessDayRange(item.created_at, fromDate, toDate)));
-      setPettyCash(pettyCashData);
+      setPettyExpenses(pettyExpensesData.filter((expense) => periods
+        ? isInCurrentPeriod(expense.created_at, expense.branch_type, periods)
+        : isWithinBusinessDayRange(expense.created_at, fromDate, toDate)));
       setWarehouse(warehouseData);
       setBranchStock(branchStockData);
       setRecipeRows(recipeData);
@@ -385,11 +392,11 @@ export default function Dashboard() {
 
     const filteredPetty =
       activeBranch === 'all'
-        ? pettyCash
-        : pettyCash.filter((p) => (p.branch_type || 'main') === activeBranch);
+        ? pettyExpenses
+        : pettyExpenses.filter((p) => (p.branch_type || 'main') === activeBranch);
 
-    const totalPettyCash = filteredPetty.reduce(
-      (s, p) => s + Number(p.balance || 0),
+    const totalPettyExpenses = filteredPetty.reduce(
+      (s, p) => s + Number(p.amount || 0),
       0
     );
 
@@ -411,7 +418,7 @@ export default function Dashboard() {
       totalOrders,
       totalItems,
       totalWastage,
-      totalPettyCash,
+      totalPettyExpenses,
       lowStockCount,
       prevSales,
       pct,
@@ -419,7 +426,7 @@ export default function Dashboard() {
   }, [
     orders,
     wastage,
-    pettyCash,
+    pettyExpenses,
     activeBranch,
     prevOrders,
     lowStockEntries,
@@ -547,7 +554,7 @@ export default function Dashboard() {
             Current open period
           </button>
         </div>
-        {followBusinessDay && <p>Showing transactions after each branch’s latest day-end. Stock and cash balances are retained.</p>}
+        {followBusinessDay && <p>Showing transactions after each branch’s latest day-end. Stock is retained.</p>}
 
         <section className="admin-content dashboard-content">
           {loading ? (
@@ -604,14 +611,14 @@ export default function Dashboard() {
                 </div>
                 <div className="stat-card glass-light">
                   <span className="stat-icon"><DashboardIcon name="wallet" /></span>
-                  <span className="stat-label">Petty Cash Remaining</span>
+                  <span className="stat-label">Petty Cash Expenses</span>
                   <span className="stat-value orange">
                     Rs.{' '}
-                    {stats.totalPettyCash.toLocaleString(undefined, {
+                    {stats.totalPettyExpenses.toLocaleString(undefined, {
                       minimumFractionDigits: 2,
                     })}
                   </span>
-                  <span className="stat-sub">Current available balance</span>
+                  <span className="stat-sub">Deducted from sales in reports</span>
                 </div>
                 <div className="stat-card glass-light">
                   <span className="stat-icon"><DashboardIcon name="alert" /></span>

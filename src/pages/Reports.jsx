@@ -1,12 +1,12 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import AdminSidebar from '../components/AdminSidebar';
 import { getProfile } from '../lib/auth';
 import { fetchAllRows } from '../lib/fetchAllRows';
-import { calculatePurchaseProfit } from '../lib/purchaseProfit';
+import { calculatePurchaseProfit, calculateCashAvailable } from '../lib/purchaseProfit';
 import { isInCurrentPeriod, loadCurrentPeriods } from '../lib/currentPeriods';
 import { startDashboardLiveRefresh } from '../lib/dashboardLiveRefresh';
+import './Reports.css';
 import {
   addCalendarDays,
   getBusinessDayTimestampRange,
@@ -14,17 +14,20 @@ import {
   isWithinBusinessDayRange,
 } from '../lib/businessDay';
 
-const DEFAULT_ROYALTY_RATE = 5; // percent fallback
+const REPORT_REFRESH_OPTIONS = {
+  tables: ['orders', 'order_items', 'purchases', 'purchase_items', 'petty_cash_expenses', 'other_expenses', 'wastage', 'day_end'],
+  events: ['INSERT', 'UPDATE', 'DELETE'],
+};
 
 export default function Reports() {
-  const navigate = useNavigate();
   const initialBusinessDate = getCurrentBusinessDate();
   const [fromDate, setFromDate] = useState(initialBusinessDate);
   const [toDate, setToDate] = useState(initialBusinessDate);
   const [currentPeriod, setCurrentPeriod] = useState(true);
-  const [branchFilter, setBranchFilter] = useState('all');
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [lastUpdated, setLastUpdated] = useState(null);
   const [expenseLoadError, setExpenseLoadError] = useState('');
   const [ordersLoadError, setOrdersLoadError] = useState('');
   const [purchasesLoadError, setPurchasesLoadError] = useState('');
@@ -38,42 +41,26 @@ export default function Reports() {
   const [pettyExpenses, setPettyExpenses] = useState([]);
   const [otherExpenses, setOtherExpenses] = useState([]);
   const [wastage, setWastage] = useState([]);
-  const [products, setProducts] = useState([]);
-  const [cashiers, setCashiers] = useState([]);
-  const [allBranches, setAllBranches] = useState([]);
-
-  // Royalty state
-  const [royaltyPayments, setRoyaltyPayments] = useState([]);
-  const [royalDues, setRoyalDues] = useState([]);
-  const [franchiseList, setFranchiseList] = useState([]);
-
-  const [showRoyaltyModal, setShowRoyaltyModal] = useState(false);
-  const [royaltyForm, setRoyaltyForm] = useState({
-    branch_type: '',
-    amount: '',
-    payment_date: initialBusinessDate,
-    period_from: addCalendarDays(initialBusinessDate, -30),
-    period_to: initialBusinessDate,
-    payment_method: 'Cash',
-    reference: '',
-    notes: '',
-  });
-  const [royaltySaving, setRoyaltySaving] = useState(false);
-  const [royaltyError, setRoyaltyError] = useState('');
-
   // ---- Load ----
   const loadData = useCallback(async (showLoader = true) => {
     if (showLoader) setLoading(true);
+    setRefreshing(true);
     const requestId = ++loadRequestRef.current;
     try {
     if (!fromDate || !toDate || fromDate > toDate) throw new Error('Choose a valid business-date range.');
     const currentProfile = await getProfile(true);
     if (requestId !== loadRequestRef.current) return;
+    if (!currentProfile || !['admin', 'franchise_admin'].includes(currentProfile.role)) {
+      throw new Error('Unable to determine report access.');
+    }
+    if (currentProfile.role === 'franchise_admin' && (!currentProfile.branch || currentProfile.branch === 'all')) {
+      throw new Error('No valid branch is assigned to this account.');
+    }
     setProfile(currentProfile);
     const scopedBranch =
       currentProfile?.role === 'franchise_admin'
         ? currentProfile.branch
-        : branchFilter;
+        : 'main';
 
     const { startIso: rangeStartIso, endExclusiveIso: toIso } =
       getBusinessDayTimestampRange(fromDate, toDate);
@@ -91,7 +78,7 @@ export default function Reports() {
         .order('id', { ascending: true });
       if (scopedBranch === 'main') {
         query = query.or('branch_type.eq.main,branch_type.is.null');
-      } else if (scopedBranch !== 'all') {
+      } else {
         query = query.eq('branch_type', scopedBranch);
       }
       return query;
@@ -116,9 +103,7 @@ export default function Reports() {
       query = periods
         ? query.gte('created_at', fromIso).lt('created_at', toIso)
         : query.gte('expense_date', fromDate).lte('expense_date', toDate);
-      if (scopedBranch !== 'all') {
-        query = query.eq('branch_type', scopedBranch);
-      }
+      query = query.eq('branch_type', scopedBranch);
       return query;
     };
     const createPurchasesQuery = () => {
@@ -131,49 +116,17 @@ export default function Reports() {
         : query.gte('purchase_date', fromDate).lte('purchase_date', toDate);
       if (scopedBranch === 'main') {
         query = query.or('branch_type.eq.main,branch_type.is.null');
-      } else if (scopedBranch !== 'all') {
+      } else {
         query = query.eq('branch_type', scopedBranch);
       }
       return query;
     };
-    let royaltyQ = supabase
-      .from('royalty_payments')
-      .select('*')
-      .order('payment_date', { ascending: false })
-      .order('id', { ascending: true });
-    let royalDuesQ = supabase
-      .from('royalty_dues')
-      .select('*')
-      .order('day_date', { ascending: true })
-      .order('id', { ascending: true });
-    if (!periods) {
-      royaltyQ = royaltyQ.gte('payment_date', fromDate).lte('payment_date', toDate);
-      royalDuesQ = royalDuesQ.gte('day_date', fromDate).lte('day_date', toDate);
-    }
-
-    if (scopedBranch !== 'all') {
-      if (scopedBranch === 'main') {
-        pettyQ = pettyQ.or('branch_type.eq.main,branch_type.is.null');
-        wastageQ = wastageQ.or('branch_type.eq.main,branch_type.is.null');
-        // Royalty only for franchise — main doesn't have dues
-        royalDuesQ = royalDuesQ.eq('branch_type', 'main'); // returns none
-        royaltyQ = royaltyQ.eq('branch_type', 'main');
-      } else {
-        pettyQ = pettyQ.eq('branch_type', scopedBranch);
-        wastageQ = wastageQ.eq('branch_type', scopedBranch);
-        royaltyQ = royaltyQ.eq('branch_type', scopedBranch);
-        royalDuesQ = royalDuesQ.eq('branch_type', scopedBranch);
-      }
-    }
-
-    let cashiersQuery = supabase.from('cashiers').select('*');
-    let franchisesQuery = supabase
-      .from('franchise_branches')
-      .select('*')
-      .order('display_name');
-    if (currentProfile?.role === 'franchise_admin') {
-      cashiersQuery = cashiersQuery.eq('branch_type', scopedBranch);
-      franchisesQuery = franchisesQuery.eq('branch_key', scopedBranch);
+    if (scopedBranch === 'main') {
+      pettyQ = pettyQ.or('branch_type.eq.main,branch_type.is.null');
+      wastageQ = wastageQ.or('branch_type.eq.main,branch_type.is.null');
+    } else {
+      pettyQ = pettyQ.eq('branch_type', scopedBranch);
+      wastageQ = wastageQ.eq('branch_type', scopedBranch);
     }
 
     const [
@@ -182,11 +135,6 @@ export default function Reports() {
       { data: wastageData, error: wastageError },
       { data: otherExpensesData, error: otherExpensesError },
       { data: purchasesData, error: purchasesError },
-      { data: productsData },
-      { data: cashiersData },
-      { data: royaltyData, error: royaltyError },
-      { data: royalDuesData, error: royaltyDuesError },
-      { data: franchiseData },
     ] = await Promise.all([
       fetchAllRows(createOrdersQuery).then(
         (data) => ({ data, error: null }),
@@ -208,21 +156,10 @@ export default function Reports() {
         (data) => ({ data, error: null }),
         (error) => ({ data: null, error })
       ),
-      supabase.from('products').select('*'),
-      cashiersQuery,
-      fetchAllRows(() => royaltyQ).then(
-        (data) => ({ data, error: null }),
-        (error) => ({ data: null, error })
-      ),
-      fetchAllRows(() => royalDuesQ).then(
-        (data) => ({ data, error: null }),
-        (error) => ({ data: null, error })
-      ),
-      franchisesQuery,
     ]);
     if (requestId !== loadRequestRef.current) return;
-    if (pettyError || wastageError || royaltyError || royaltyDuesError) {
-      throw pettyError || wastageError || royaltyError || royaltyDuesError;
+    if (pettyError || wastageError) {
+      throw pettyError || wastageError;
     }
     setOrdersLoadError(ordersError ? `Unable to load sales: ${ordersError.message}` : '');
     setPurchasesLoadError(purchasesError ? `Unable to load GRN purchases: ${purchasesError.message}` : '');
@@ -289,47 +226,21 @@ export default function Reports() {
     setPettyExpenses(businessPettyData);
     setWastage(businessWastageData);
     setOtherExpenses(businessOtherExpenses);
-    setProducts(productsData || []);
-    setCashiers(cashiersData || []);
-    setRoyaltyPayments(royaltyData || []);
-    setRoyalDues(royalDuesData || []);
-    setFranchiseList(franchiseData || []);
-
-    // Branches for filter
-    const map = new Map([['main', 'Main Branch']]);
-    (franchiseData || []).forEach((f) => {
-      if (!map.has(f.branch_key)) map.set(f.branch_key, f.display_name);
-    });
-    (cashiersData || []).forEach((c) => {
-      const k = c.branch_type || 'main';
-      if (k === 'main') return;
-      if (!map.has(k)) map.set(k, `Franchise · ${c.location || c.name || k}`);
-    });
-    businessOrders.forEach((o) => {
-      const k = o.branch_type || 'main';
-      if (k === 'main') return;
-      if (!map.has(k)) map.set(k, `Franchise · ${k}`);
-    });
-    (royaltyData || []).forEach((r) => {
-      const k = r.branch_type || 'main';
-      if (k === 'main') return;
-      if (!map.has(k)) map.set(k, `Franchise · ${k}`);
-    });
-
-    setAllBranches(
-      Array.from(map.entries()).map(([key, label]) => ({ key, label }))
-    );
-
+    if (!ordersError && !purchasesError && !otherExpensesError) setLastUpdated(new Date());
     } catch (error) {
       if (requestId === loadRequestRef.current) setReportLoadError(`Unable to load report: ${error.message}`);
     } finally {
-      if (requestId === loadRequestRef.current) setLoading(false);
+      if (requestId === loadRequestRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, [fromDate, toDate, branchFilter, currentPeriod]);
+  }, [fromDate, toDate, currentPeriod]);
 
   useEffect(() => {
     setLoading(true);
-    const stop = startDashboardLiveRefresh(supabase, () => loadData(false));
+    setLastUpdated(null);
+    const stop = startDashboardLiveRefresh(supabase, () => loadData(false), REPORT_REFRESH_OPTIONS);
     return () => {
       stop();
       loadRequestRef.current += 1;
@@ -351,10 +262,6 @@ export default function Reports() {
     };
   }, [currentPeriod]);
 
-  const branchOptions = useMemo(
-    () => [{ key: 'all', label: 'All Branches' }, ...allBranches],
-    [allBranches]
-  );
   const isFranchiseAdmin = profile?.role === 'franchise_admin';
 
   // ---- Product cost map from purchase_items ----
@@ -407,7 +314,7 @@ export default function Reports() {
     const { cogs, grossProfit, totalExpenses, netProfit } =
       calculatePurchaseProfit(revenue, purchases, operatingExpenses);
     const grossMarginPct = revenue > 0 ? (grossProfit / revenue) * 100 : 0;
-    const netMarginPct = revenue > 0 ? (netProfit / revenue) * 100 : 0;
+    const { paymentSales, cashAvailable } = calculateCashAvailable(orders, totalExpenses);
 
     const paymentBreakdown = {};
     orders.forEach((o) => {
@@ -415,14 +322,6 @@ export default function Reports() {
       if (!paymentBreakdown[m]) paymentBreakdown[m] = { count: 0, amount: 0 };
       paymentBreakdown[m].count += 1;
       paymentBreakdown[m].amount += Number(o.total || 0);
-    });
-
-    const branchBreakdown = {};
-    orders.forEach((o) => {
-      const k = o.branch_type || 'main';
-      if (!branchBreakdown[k]) branchBreakdown[k] = { count: 0, amount: 0 };
-      branchBreakdown[k].count += 1;
-      branchBreakdown[k].amount += Number(o.total || 0);
     });
 
     const orderTypeBreakdown = {
@@ -467,64 +366,15 @@ export default function Reports() {
       grossProfit,
       netProfit,
       grossMarginPct,
-      netMarginPct,
+      cashAvailable,
+      paymentSales,
       paymentBreakdown,
-      branchBreakdown,
       orderTypeBreakdown,
       topProducts,
       orderCount: orders.length,
       itemCount: orderItems.reduce((s, i) => s + Number(i.qty || 0), 0),
     };
   }, [orders, orderItems, wastage, pettyExpenses, otherExpenses, purchases, productCostMap]);
-
-  // ---- Royalty summary (uses royalty_dues — auto-created on Day End) ----
-  const royaltySummary = useMemo(() => {
-    // Include every franchise that has dues or payments in the range
-    const keysSet = new Set();
-    royalDues.forEach((d) => keysSet.add(d.branch_type));
-    royaltyPayments.forEach((p) => keysSet.add(p.branch_type));
-
-    const franchiseKeys =
-      branchFilter !== 'all' && branchFilter !== 'main'
-        ? [branchFilter]
-        : Array.from(keysSet).filter((k) => k !== 'main');
-
-    return franchiseKeys.map((branch) => {
-      const branchDues = royalDues.filter((d) => d.branch_type === branch);
-      const branchSales = branchDues.reduce(
-        (s, d) => s + Number(d.total_sales || 0),
-        0
-      );
-      const royaltyDue = branchDues.reduce(
-        (s, d) => s + Number(d.royalty_amount || 0),
-        0
-      );
-      const paidRows = royaltyPayments.filter(
-        (p) => p.branch_type === branch && p.status !== 'pending' && p.status !== 'rejected'
-      );
-      const totalPaid = paidRows.reduce(
-        (s, p) => s + Number(p.amount || 0),
-        0
-      );
-      const outstanding = royaltyDue - totalPaid;
-
-      const franchise = franchiseList.find((f) => f.branch_key === branch);
-      const displayName = franchise?.display_name || branch;
-      const rate = franchise?.royalty_rate ?? DEFAULT_ROYALTY_RATE;
-
-      return {
-        branch,
-        displayName,
-        rate,
-        sales: branchSales,
-        royaltyDue,
-        totalPaid,
-        outstanding,
-        dues: branchDues,
-        payments: paidRows,
-      };
-    });
-  }, [royalDues, royaltyPayments, branchFilter, franchiseList]);
 
   const presetRange = (days) => {
     const to = getCurrentBusinessDate();
@@ -533,134 +383,67 @@ export default function Reports() {
     setToDate(to);
   };
 
-  const openRoyaltyModal = (branch) => {
-    setRoyaltyForm({
-      branch_type: branch,
-      amount: '',
-      payment_date: getCurrentBusinessDate(),
-      period_from: fromDate,
-      period_to: toDate,
-      payment_method: 'Cash',
-      reference: '',
-      notes: '',
-    });
-    setRoyaltyError('');
-    setShowRoyaltyModal(true);
-  };
-
-  const handleRoyaltySubmit = async (e) => {
-    e.preventDefault();
-    setRoyaltyError('');
-    const amt = Number(royaltyForm.amount);
-    if (!amt || amt <= 0) return setRoyaltyError('Enter a valid amount');
-
-    setRoyaltySaving(true);
-    try {
-      // 1) Insert payment row
-      const { error: err } = await supabase.from('royalty_payments').insert({
-        branch_type: royaltyForm.branch_type,
-        amount: amt,
-        payment_date: royaltyForm.payment_date,
-        period_from: royaltyForm.period_from,
-        period_to: royaltyForm.period_to,
-        payment_method: royaltyForm.payment_method,
-        reference: royaltyForm.reference.trim(),
-        notes: royaltyForm.notes.trim(),
-      });
-      if (err) throw err;
-
-      // 2) FIFO settle oldest pending dues up to the payment amount
-      const pendingDues = royalDues
-        .filter(
-          (d) =>
-            d.branch_type === royaltyForm.branch_type &&
-            d.status === 'pending' &&
-            d.day_date >= royaltyForm.period_from &&
-            d.day_date <= royaltyForm.period_to
-        )
-        .sort((a, b) => new Date(a.day_date) - new Date(b.day_date));
-
-      let remaining = amt;
-      for (const d of pendingDues) {
-        if (remaining <= 0) break;
-        const dueAmt = Number(d.royalty_amount || 0);
-        if (remaining >= dueAmt) {
-          await supabase
-            .from('royalty_dues')
-            .update({ status: 'paid', paid_at: new Date().toISOString() })
-            .eq('id', d.id);
-          remaining -= dueAmt;
-        }
-      }
-
-      setShowRoyaltyModal(false);
-      await loadData();
-    } catch (err) {
-      setRoyaltyError('Failed: ' + err.message);
-    } finally {
-      setRoyaltySaving(false);
-    }
-  };
-
-  // Display name lookup helper for royalty history
-  const franchiseDisplay = (key) => {
-    const f = franchiseList.find((x) => x.branch_key === key);
-    return f?.display_name || key;
-  };
-
   return (
-    <div className="admin-root">
+    <div className="admin-root reports-page">
       <AdminSidebar />
 
       <main className="admin-main">
         <header className="admin-header">
           <div>
+            <span className="reports-eyebrow">Analytics / Reports</span>
             <h2>Profit & Loss Report</h2>
             <p>
               {currentPeriod ? 'Current open period' : `${fromDate} → ${toDate}`} ·{' '}
-              {isFranchiseAdmin
-                ? franchiseDisplay(profile.branch)
-                : branchFilter === 'all'
-                ? 'All Branches'
-                : branchFilter}
-              {' · Business date starts at 3 PM; morning belongs to the previous day'}
+              {isFranchiseAdmin ? 'Your branch' : 'Main Branch'}
             </p>
+          </div>
+          <div className="reports-header-actions">
+            <div className="reports-header-note">
+              <span className="reports-header-note-icon" aria-hidden="true">◷</span>
+              <span><strong>Business day</strong>Starts at 3 PM</span>
+            </div>
+            <button type="button" className="reports-refresh" onClick={() => loadData(true)} disabled={refreshing}>
+              {refreshing ? 'Updating…' : 'Refresh'}
+            </button>
           </div>
         </header>
 
-        {/* Filters */}
-        <div className="filter-bar">
+        <section className="admin-content reports-content">
+        <div className="reports-update-status" role="status">
+          {refreshing ? 'Updating report…' : lastUpdated ? `Last updated ${lastUpdated.toLocaleTimeString()}` : 'Waiting for report data'}
+          <span>Auto-refreshes every 15 seconds</span>
+        </div>
+        <div className="filter-bar reports-filters">
+          <div className="reports-filter-heading">
+            <div>
+              <span className="reports-eyebrow">Refine your view</span>
+              <h3>Report filters</h3>
+            </div>
+            <p>Business days start at 3 PM; morning belongs to the previous day.</p>
+          </div>
+          <div className="reports-filter-controls">
           <div className="filter-group">
-            <label>From</label>
+            <label htmlFor="report-from">From</label>
             <input
+              id="report-from"
               type="date"
               value={fromDate}
               onChange={(e) => { setCurrentPeriod(false); setFromDate(e.target.value); }}
             />
           </div>
           <div className="filter-group">
-            <label>To</label>
+            <label htmlFor="report-to">To</label>
             <input
+              id="report-to"
               type="date"
               value={toDate}
               onChange={(e) => { setCurrentPeriod(false); setToDate(e.target.value); }}
             />
           </div>
-          {!isFranchiseAdmin && <div className="filter-group">
-            <label>Branch</label>
-            <select
-              value={branchFilter}
-              onChange={(e) => setBranchFilter(e.target.value)}
-            >
-              {branchOptions.map((b) => (
-                <option key={b.key} value={b.key}>
-                  {b.label}
-                </option>
-              ))}
-            </select>
-          </div>}
+          </div>
           <div className="report-presets">
-            <button className="filter-reset" onClick={() => {
+            <span className="reports-presets-label">Quick select</span>
+            <button className={`filter-reset${currentPeriod ? ' is-active' : ''}`} onClick={() => {
               const date = getCurrentBusinessDate();
               setFromDate(date);
               setToDate(date);
@@ -675,13 +458,12 @@ export default function Reports() {
               Last 7 Days
             </button>
             <button className="filter-reset" onClick={() => presetRange(30)}>
-              This Month
+              Last 30 Days
             </button>
           </div>
         </div>
 
-        <section className="admin-content">
-          {currentPeriod && <p>Transactions start after each branch’s latest day-end. Royalty history remains visible.</p>}
+          {currentPeriod && <p className="reports-period-note">Transactions start after the branch’s latest day-end.</p>}
           {reportLoadError && <div className="error" role="alert">{reportLoadError}</div>}
           {ordersLoadError && (
             <div className="error" role="alert">{ordersLoadError}. Check the pending takeaway migration and reload the report.</div>
@@ -700,7 +482,14 @@ export default function Reports() {
           ) : !reportLoadError && !ordersLoadError && !purchasesLoadError && !expenseLoadError && (
             <>
               {/* Top summary */}
-              <div className="stat-grid" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
+              <div className="reports-section-heading">
+                <div>
+                  <span className="reports-eyebrow">Performance overview</span>
+                  <h3>At a glance</h3>
+                </div>
+                <span>For the selected period</span>
+              </div>
+              <div className="stat-grid reports-stat-grid">
                 <div className="stat-card glass-light">
                   <span className="stat-icon">💰</span>
                   <span className="stat-label">Revenue</span>
@@ -728,33 +517,47 @@ export default function Reports() {
                   </span>
                 </div>
                 <div className="stat-card glass-light">
+                  <span className="stat-icon">🌐</span>
+                  <span className="stat-label">Online Sales</span>
+                  <span className="stat-value">Rs. {report.paymentSales.online.toFixed(2)}</span>
+                  <span className="stat-sub">Deducted from cash available</span>
+                </div>
+                <div className="stat-card glass-light">
+                  <span className="stat-icon">💳</span>
+                  <span className="stat-label">Card Sales</span>
+                  <span className="stat-value">Rs. {report.paymentSales.card.toFixed(2)}</span>
+                  <span className="stat-sub">Deducted from cash available</span>
+                </div>
+                <div className="stat-card glass-light">
+                  <span className="stat-icon">💵</span>
+                  <span className="stat-label">Cash Sales</span>
+                  <span className="stat-value">Rs. {report.paymentSales.cash.toFixed(2)}</span>
+                  <span className="stat-sub">Before expenses</span>
+                </div>
+                <div className="stat-card glass-light">
                   <span className="stat-icon">🏆</span>
-                  <span className="stat-label">Net Profit</span>
-                  <span className={`stat-value ${report.netProfit >= 0 ? 'green' : 'red'}`}>
-                    Rs. {report.netProfit.toFixed(2)}
+                  <span className="stat-label">Estimated Cash Available</span>
+                  <span className={`stat-value ${report.cashAvailable >= 0 ? 'green' : 'red'}`}>
+                    Rs. {report.cashAvailable.toFixed(2)}
                   </span>
-                  <span className="stat-sub">
-                    {report.netMarginPct.toFixed(1)}% margin
-                  </span>
+                  <span className="stat-sub">After expenses, COGS, card and online sales</span>
                 </div>
               </div>
+              <p className="reports-period-note">
+                This estimate excludes opening cash and other drawer movements, and treats all expenses and estimated wastage as drawer deductions. It is not a physical cash count.
+                {report.paymentSales.other !== 0 && ` Sales using other payment methods (Rs. ${report.paymentSales.other.toFixed(2)}) are included in this estimate.`}
+              </p>
 
-              <div className="pl-equation panel glass-light">
-                <div>
-                  <span>Total sales</span>
-                  <strong>Rs. {report.revenue.toFixed(2)}</strong>
-                </div>
-                <b>−</b>
-                <div>
-                  <span>Total expenses</span>
-                  <strong>Rs. {report.totalExpenses.toFixed(2)}</strong>
-                </div>
-                <b>=</b>
-                <div>
-                  <span>Profit</span>
-                  <strong className={report.netProfit >= 0 ? 'green' : 'red'}>
-                    Rs. {report.netProfit.toFixed(2)}
-                  </strong>
+              <div className="reports-cash-calculation panel glass-light">
+                <h4>Cash available calculation</h4>
+                <div><span>Total sales</span><strong>Rs. {report.revenue.toFixed(2)}</strong></div>
+                <div><span>Less: operating expenses</span><strong>− Rs. {report.operatingExpenses.toFixed(2)}</strong></div>
+                <div><span>Less: COGS</span><strong>− Rs. {report.cogs.toFixed(2)}</strong></div>
+                <div><span>Less: card sales</span><strong>− Rs. {report.paymentSales.card.toFixed(2)}</strong></div>
+                <div><span>Less: online sales</span><strong>− Rs. {report.paymentSales.online.toFixed(2)}</strong></div>
+                <div className="reports-cash-total">
+                  <span>Estimated cash available</span>
+                  <strong className={report.cashAvailable >= 0 ? 'green' : 'red'}>Rs. {report.cashAvailable.toFixed(2)}</strong>
                 </div>
               </div>
 
@@ -763,7 +566,7 @@ export default function Reports() {
                 <div className="panel-header">
                   <h4>📑 Profit & Loss Statement</h4>
                   <span className="panel-hint">
-                    {fromDate} → {toDate}
+                    {currentPeriod ? 'Current open period' : `${fromDate} → ${toDate}`}
                   </span>
                 </div>
                 <table className="pl-table">
@@ -829,171 +632,39 @@ export default function Reports() {
                       <td>− Rs. {report.totalExpenses.toFixed(2)}</td>
                     </tr>
 
-                    <tr className="pl-final">
-                      <td>Net Profit (Sales − Expenses)</td>
+                    <tr className="pl-total">
+                      <td>Net Profit (All Sales − Expenses)</td>
                       <td className={report.netProfit >= 0 ? 'green' : 'red'}>
                         Rs. {report.netProfit.toFixed(2)}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td>Less: Card Sales</td>
+                      <td>− Rs. {report.paymentSales.card.toFixed(2)}</td>
+                    </tr>
+                    <tr>
+                      <td>Less: Online Sales</td>
+                      <td>− Rs. {report.paymentSales.online.toFixed(2)}</td>
+                    </tr>
+                    <tr className="pl-final">
+                      <td>Estimated Cash Available</td>
+                      <td className={report.cashAvailable >= 0 ? 'green' : 'red'}>
+                        Rs. {report.cashAvailable.toFixed(2)}
                       </td>
                     </tr>
                   </tbody>
                 </table>
                 <p className="panel-hint">
-                  GRN totals include purchases in the selected date and branch filters. All Branches
-                  also includes warehouse purchases. Wastage is deducted separately and may overlap
-                  with purchased stock.
+                  GRN totals include purchases for the selected period and branch. Wastage is
+                  deducted separately and may overlap with purchased stock.
                 </p>
               </div>
 
-              {/* ====== ROYALTY SECTION ====== */}
-              <div className="section-title">
-                <h3>👑 Franchise Royalty</h3>
-              </div>
-
-              {royaltySummary.length === 0 ? (
-                <div className="empty-small">
-                  No franchise dues or payments in this period
-                </div>
-              ) : (
-                <div className="royalty-grid">
-                  {royaltySummary.map((r) => (
-                    <div key={r.branch} className="royalty-card glass-light">
-                      <div className="royalty-header">
-                        <div>
-                          <h4>{r.displayName}</h4>
-                          <code
-                            style={{
-                              fontSize: 10,
-                              color: '#9a7a5a',
-                              background: 'rgba(255,255,255,0.6)',
-                              padding: '2px 6px',
-                              borderRadius: 6,
-                              fontWeight: 600,
-                            }}
-                          >
-                            {r.branch}
-                          </code>
-                        </div>
-                        {!isFranchiseAdmin && <button
-                          className="admin-refresh-btn"
-                          onClick={() => openRoyaltyModal(r.branch)}
-                        >
-                          💵 Record Payment
-                        </button>}
-                      </div>
-                      <div className="royalty-row">
-                        <span>Sales ({fromDate} → {toDate})</span>
-                        <strong>Rs. {r.sales.toFixed(2)}</strong>
-                      </div>
-                      <div className="royalty-row due">
-                        <span>Royalty Due ({r.rate}%)</span>
-                        <strong>Rs. {r.royaltyDue.toFixed(2)}</strong>
-                      </div>
-                      <div className="royalty-row paid">
-                        <span>Total Paid</span>
-                        <strong>Rs. {r.totalPaid.toFixed(2)}</strong>
-                      </div>
-                      <div
-                        className={`royalty-row outstanding ${
-                          r.outstanding > 0 ? 'due-out' : 'settled'
-                        }`}
-                      >
-                        <span>Outstanding</span>
-                        <strong>Rs. {r.outstanding.toFixed(2)}</strong>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* Royalty dues detail (auto-created from Day Ends) */}
-              {royalDues.length > 0 && (
-                <div className="panel glass-light">
-                  <div className="panel-header">
-                    <h4>📋 Royalty Dues Detail</h4>
-                    <span className="panel-hint">
-                      Auto-created on franchise Day End
-                    </span>
-                  </div>
-                  <table className="pl-table">
-                    <thead>
-                      <tr>
-                        <th>Date</th>
-                        <th>Franchise</th>
-                        <th>Sales</th>
-                        <th>Rate</th>
-                        <th>Royalty</th>
-                        <th>Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {royalDues.map((d) => (
-                        <tr key={d.id}>
-                          <td>{d.day_date}</td>
-                          <td>{franchiseDisplay(d.branch_type)}</td>
-                          <td>Rs. {Number(d.total_sales).toFixed(2)}</td>
-                          <td>{d.royalty_rate}%</td>
-                          <td>Rs. {Number(d.royalty_amount).toFixed(2)}</td>
-                          <td>
-                            {d.status === 'paid' ? (
-                              <span className="verify-ok">✓ Paid</span>
-                            ) : (
-                              <span className="verify-bad">Pending</span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-
-              {/* Royalty payments history */}
+              {/* Payment breakdown */}
               <div className="panel glass-light">
-                <div className="panel-header">
-                  <h4>💳 Royalty Payment History</h4>
-                </div>
-                {royaltyPayments.length === 0 ? (
-                  <div className="empty-small">
-                    No royalty payments recorded
-                  </div>
-                ) : (
-                  <table className="pl-table">
-                    <thead>
-                      <tr>
-                        <th>Date</th>
-                        <th>Franchise</th>
-                        <th>Period</th>
-                        <th>Method</th>
-                        <th>Reference</th>
-                        <th>Amount</th>
-                        <th>Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {royaltyPayments.map((r) => (
-                        <tr key={r.id}>
-                          <td>{r.payment_date}</td>
-                          <td>{franchiseDisplay(r.branch_type)}</td>
-                          <td>
-                            {r.period_from || '—'} → {r.period_to || '—'}
-                          </td>
-                          <td>{r.payment_method}</td>
-                          <td>{r.reference || '—'}</td>
-                          <td>Rs. {Number(r.amount).toFixed(2)}</td>
-                          <td>{r.status || 'approved'}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-
-              {/* Payment + Branch breakdown */}
-              <div className="two-col">
-                <div className="panel glass-light">
                   <div className="panel-header">
                     <h4>💳 Sales by Payment Method</h4>
-                  </div>
+              </div>
                   {Object.keys(report.paymentBreakdown).length === 0 ? (
                     <div className="empty-small">No sales</div>
                   ) : (
@@ -1012,34 +683,6 @@ export default function Reports() {
                     </div>
                   )}
                 </div>
-
-                <div className="panel glass-light">
-                  <div className="panel-header">
-                    <h4>🏪 Sales by Branch</h4>
-                  </div>
-                  {Object.keys(report.branchBreakdown).length === 0 ? (
-                    <div className="empty-small">No sales</div>
-                  ) : (
-                    <div className="list">
-                      {Object.entries(report.branchBreakdown).map(
-                        ([branch, info]) => (
-                          <div key={branch} className="list-row">
-                            <span className="list-name">
-                              {branch === 'main'
-                                ? 'Main Branch'
-                                : franchiseDisplay(branch)}
-                            </span>
-                            <span className="list-qty">{info.count} orders</span>
-                            <span className="list-revenue">
-                              Rs. {info.amount.toFixed(2)}
-                            </span>
-                          </div>
-                        )
-                      )}
-                    </div>
-                  )}
-                </div>
-              </div>
 
               {/* Order type */}
               <div className="panel glass-light">
@@ -1077,6 +720,8 @@ export default function Reports() {
                 {report.topProducts.length === 0 ? (
                   <div className="empty-small">No sales in this period</div>
                 ) : (
+                  <>
+                  <p className="reports-scroll-hint">Swipe sideways to see the full table</p>
                   <table className="pl-table">
                     <thead>
                       <tr>
@@ -1101,139 +746,13 @@ export default function Reports() {
                       ))}
                     </tbody>
                   </table>
+                  </>
                 )}
               </div>
             </>
           )}
         </section>
       </main>
-
-      {/* Royalty modal */}
-      {showRoyaltyModal && !isFranchiseAdmin && (
-        <div
-          className="modal-backdrop"
-          onClick={() => setShowRoyaltyModal(false)}
-        >
-          <div
-            className="modal-card glass"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3>💵 Record Royalty Payment</h3>
-            <p className="modal-sub">
-              Franchise · {franchiseDisplay(royaltyForm.branch_type)}
-            </p>
-            <form className="modal-form" onSubmit={handleRoyaltySubmit}>
-              <div className="grn-field">
-                <label>Amount (Rs.)</label>
-                <input
-                  type="number"
-                  min="1"
-                  step="0.01"
-                  value={royaltyForm.amount}
-                  onChange={(e) =>
-                    setRoyaltyForm({ ...royaltyForm, amount: e.target.value })
-                  }
-                  required
-                />
-              </div>
-              <div className="grn-field">
-                <label>Payment Date</label>
-                <input
-                  type="date"
-                  value={royaltyForm.payment_date}
-                  onChange={(e) =>
-                    setRoyaltyForm({
-                      ...royaltyForm,
-                      payment_date: e.target.value,
-                    })
-                  }
-                  required
-                />
-              </div>
-              <div className="grn-field">
-                <label>Period From</label>
-                <input
-                  type="date"
-                  value={royaltyForm.period_from}
-                  onChange={(e) =>
-                    setRoyaltyForm({
-                      ...royaltyForm,
-                      period_from: e.target.value,
-                    })
-                  }
-                />
-              </div>
-              <div className="grn-field">
-                <label>Period To</label>
-                <input
-                  type="date"
-                  value={royaltyForm.period_to}
-                  onChange={(e) =>
-                    setRoyaltyForm({
-                      ...royaltyForm,
-                      period_to: e.target.value,
-                    })
-                  }
-                />
-              </div>
-              <div className="grn-field">
-                <label>Payment Method</label>
-                <select
-                  value={royaltyForm.payment_method}
-                  onChange={(e) =>
-                    setRoyaltyForm({
-                      ...royaltyForm,
-                      payment_method: e.target.value,
-                    })
-                  }
-                >
-                  <option>Cash</option>
-                  <option>Bank Transfer</option>
-                  <option>Online</option>
-                  <option>Cheque</option>
-                </select>
-              </div>
-              <div className="grn-field">
-                <label>Reference (optional)</label>
-                <input
-                  value={royaltyForm.reference}
-                  onChange={(e) =>
-                    setRoyaltyForm({ ...royaltyForm, reference: e.target.value })
-                  }
-                  placeholder="Bank ref / cheque no"
-                />
-              </div>
-              <div className="grn-field">
-                <label>Notes (optional)</label>
-                <input
-                  value={royaltyForm.notes}
-                  onChange={(e) =>
-                    setRoyaltyForm({ ...royaltyForm, notes: e.target.value })
-                  }
-                />
-              </div>
-              {royaltyError && <p className="error">{royaltyError}</p>}
-              <div className="grn-form-actions">
-                <button
-                  type="button"
-                  className="filter-reset"
-                  onClick={() => setShowRoyaltyModal(false)}
-                  disabled={royaltySaving}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="admin-refresh-btn"
-                  disabled={royaltySaving}
-                >
-                  {royaltySaving ? 'Saving…' : '💾 Save Payment'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

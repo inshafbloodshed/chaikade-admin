@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { startDashboardLiveRefresh } from './dashboardLiveRefresh.js';
 
-function setup(t, refresh) {
+function setup(t, refresh, options) {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
   const previousDocument = globalThis.document;
   const listeners = new Map();
@@ -33,7 +33,7 @@ function setup(t, refresh) {
     },
     removeChannel: () => { removed = true; },
   };
-  const stop = startDashboardLiveRefresh(supabase, refresh);
+  const stop = startDashboardLiveRefresh(supabase, refresh, options);
   return { handlers, listeners, topics, supabase, stop, isRemoved: () => removed };
 }
 
@@ -67,6 +67,21 @@ test('refreshes for live changes, polls as a fallback, and stops cleanly', async
   handlers[0].callback();
   t.mock.timers.tick(30000);
   assert.equal(refreshes, 4);
+});
+
+test('refreshes for deleted report records when configured', async (t) => {
+  let refreshes = 0;
+  const { handlers, stop } = setup(t, async () => { refreshes += 1; }, {
+    tables: ['orders', 'purchases'],
+    events: ['INSERT', 'UPDATE', 'DELETE'],
+  });
+  await Promise.resolve();
+  assert.equal(handlers.length, 6);
+  handlers.find((handler) => handler.table === 'purchases' && handler.event === 'DELETE').callback();
+  t.mock.timers.tick(250);
+  await Promise.resolve();
+  assert.equal(refreshes, 2);
+  stop();
 });
 
 test('uses a fresh channel when the dashboard is resubscribed', async (t) => {
