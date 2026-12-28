@@ -38,7 +38,7 @@ test('includes GRNs beyond the first database page', async () => {
   assert.equal(calculatePurchaseProfit(1500, purchases, 0).grossProfit, 499);
 });
 
-test('cash available deducts expenses, COGS, card sales and online sales from total sales', () => {
+test('cash in drawer deducts GRNs from opening cash and expenses and non-cash payments from sales', () => {
   const orders = [
     { payment_method: 'Cash', total: '1000' },
     { payment_method: null, total: 50 },
@@ -46,18 +46,28 @@ test('cash available deducts expenses, COGS, card sales and online sales from to
     { payment_method: 'Card', total: 200 },
     { payment_method: 'Voucher', total: 75 },
   ];
-  const { totalExpenses } = calculatePurchaseProfit(1625, [{ total_amount: 350.5 }], 75);
-  assert.deepEqual(calculateCashAvailable(orders, totalExpenses), {
+  assert.deepEqual(calculateCashAvailable(orders, 75, 350.5, 500), {
     paymentSales: { cash: 1050, online: 300, card: 200, other: 75 },
-    cashAvailable: 699.5,
+    remainingOpeningBalance: 149.5,
+    salesAfterExpenses: 1550,
+    cashAvailable: 1199.5,
   });
-  assert.equal(calculateCashAvailable([], 120).cashAvailable, -120);
+});
+
+test('GRNs reduce opening cash before sales and may exceed the opening amount', () => {
+  assert.deepEqual(calculateCashAvailable([], 0, 120, 100), {
+    paymentSales: { cash: 0, online: 0, card: 0, other: 0 },
+    remainingOpeningBalance: -20,
+    salesAfterExpenses: 0,
+    cashAvailable: -20,
+  });
+  assert.equal(calculateCashAvailable([], 20, 0, 100).cashAvailable, 80);
 });
 
 test('opening balance increases estimated cash without changing profit', () => {
   const orders = [{ payment_method: 'Cash', total: 100 }, { payment_method: 'Card', total: 50 }];
   const profit = calculatePurchaseProfit(150, [{ total_amount: 40 }], 20);
-  assert.equal(calculateCashAvailable(orders, profit.totalExpenses, 75.5).cashAvailable, 115.5);
+  assert.equal(calculateCashAvailable(orders, 20, profit.cogs, 75.5).cashAvailable, 115.5);
   assert.equal(profit.netProfit, 90);
-  assert.equal(calculateCashAvailable([], 120, 25).cashAvailable, -95);
+  assert.equal(calculateCashAvailable([], 20, 100, 25).cashAvailable, -95);
 });

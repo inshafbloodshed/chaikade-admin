@@ -21,11 +21,15 @@ export function calculatePaymentSales(orders) {
   return sales;
 }
 
-export function calculateCashAvailable(orders, totalExpenses, openingBalance = 0) {
+export function calculateCashAvailable(orders, operatingExpenses, purchaseTotal = 0, openingBalance = 0) {
   const paymentSales = calculatePaymentSales(orders);
   const totalSales = orders.reduce((sum, order) => sum + Number(order.total || 0), 0);
+  const remainingOpeningBalance = openingBalance - purchaseTotal;
+  const salesAfterExpenses = totalSales - operatingExpenses;
   return {
     paymentSales,
-    cashAvailable: openingBalance + totalSales - totalExpenses - paymentSales.card - paymentSales.online,
+    remainingOpeningBalance,
+    salesAfterExpenses,
+    cashAvailable: remainingOpeningBalance + salesAfterExpenses - paymentSales.card - paymentSales.online,
   };
 }

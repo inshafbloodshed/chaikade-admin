@@ -92,15 +92,20 @@ transaction. The admin Profit & Loss report shows the calculation as total
 sales minus total expenses (cost of goods sold, petty cash, material expenses,
 and wastage) equals profit.
 
-The report treats the full total of each GRN in the selected period and branch
-as cost of goods. The admin report shows the main branch; franchise users see
-their own branch. Gross profit is sales minus GRN totals. Wastage remains a
+The report treats the full total of each GRN in the selected period as cost of
+goods. The admin report includes main-branch and warehouse GRNs; franchise users
+see their own branch. Gross profit is sales minus GRN totals. Wastage remains a
 separate estimated expense and may overlap with purchased stock. Product-level
 profit is an estimate and does not reconcile to the GRN-based total. Estimated
 cash available is opening cash plus total sales minus operating expenses, GRN
 totals, card sales, and online sales. It excludes other drawer movements, and
 treats all expenses and estimated wastage as drawer deductions; it is not a
 physical cash count. Sales using other payment methods remain in the estimate.
+The drawer calculation displays opening cash minus GRNs as remaining opening
+cash, then adds sales minus operating expenses, card sales, and online sales.
+Estimated wastage remains an operating expense and drawer deduction. The
+drawer gross profit (sales after expenses) is before GRNs and is not the gross
+profit in the profit and loss statement.
 
 Apply `supabase/migrations/20261227010000_report_opening_balances.sql` before
 deploying this report. Main admins can save opening cash separately for each

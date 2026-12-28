@@ -4,7 +4,7 @@ import AdminSidebar from '../components/AdminSidebar';
 import { getProfile } from '../lib/auth';
 import { fetchAllRows } from '../lib/fetchAllRows';
 import { calculatePurchaseProfit, calculateCashAvailable } from '../lib/purchaseProfit';
-import { isInCurrentPeriod, loadCurrentPeriods } from '../lib/currentPeriods';
+import { isInCurrentPeriod, isPurchaseInCurrentPeriod, loadCurrentPeriods } from '../lib/currentPeriods';
 import { startDashboardLiveRefresh } from '../lib/dashboardLiveRefresh';
 import { getReportOpeningBalanceKey } from '../lib/reportOpeningBalance';
 import './Reports.css';
@@ -57,7 +57,7 @@ function OpeningBalanceForm({ periodKey, amount, onSaved }) {
     <form className="panel glass-light reports-opening-balance" onSubmit={save}>
       <div>
         <h4>Opening cash balance</h4>
-        <p>Set the cash at the start of this exact period. Other date ranges and open periods have separate balances; no balance is carried forward automatically.</p>
+        <p>Enter the cash in hand at the start of this period, before purchases. Main-branch and warehouse GRNs are deducted below. Other ranges and open periods have separate balances; no balance is carried forward automatically.</p>
         {amount === null && <p>No balance saved for this period; the estimate uses Rs. 0.00.</p>}
       </div>
       <div className="reports-opening-controls">
@@ -175,7 +175,7 @@ export default function Reports() {
         ? query.gte('created_at', fromIso).lt('created_at', toIso)
         : query.gte('purchase_date', fromDate).lte('purchase_date', toDate);
       if (scopedBranch === 'main') {
-        query = query.or('branch_type.eq.main,branch_type.is.null');
+        query = query.or('branch_type.eq.main,branch_type.eq.warehouse,branch_type.is.null');
       } else {
         query = query.eq('branch_type', scopedBranch);
       }
@@ -243,7 +243,7 @@ export default function Reports() {
         : isWithinBusinessDayRange(item.created_at, fromDate, toDate)
     );
     const businessPurchases = (purchasesData || []).filter((purchase) =>
-      !periods || isInCurrentPeriod(purchase.created_at, purchase.branch_type, periods)
+      !periods || isPurchaseInCurrentPeriod(purchase, scopedBranch, periods)
     );
     const businessOtherExpenses = (otherExpensesData || []).filter((expense) =>
       !periods || isInCurrentPeriod(expense.created_at, expense.branch_type, periods)
@@ -380,7 +380,8 @@ export default function Reports() {
     const { cogs, grossProfit, totalExpenses, netProfit } =
       calculatePurchaseProfit(revenue, purchases, operatingExpenses);
     const grossMarginPct = revenue > 0 ? (grossProfit / revenue) * 100 : 0;
-    const { paymentSales, cashAvailable } = calculateCashAvailable(orders, totalExpenses, openingBalance.amount ?? 0);
+    const { paymentSales, cashAvailable, remainingOpeningBalance, salesAfterExpenses } =
+      calculateCashAvailable(orders, operatingExpenses, cogs, openingBalance.amount ?? 0);
 
     const paymentBreakdown = {};
     orders.forEach((o) => {
@@ -433,6 +434,8 @@ export default function Reports() {
       netProfit,
       grossMarginPct,
       cashAvailable,
+      remainingOpeningBalance,
+      salesAfterExpenses,
       paymentSales,
       paymentBreakdown,
       orderTypeBreakdown,
@@ -574,7 +577,7 @@ export default function Reports() {
                   <span className="stat-icon">🧾</span>
                   <span className="stat-label">COGS</span>
                   <span className="stat-value">Rs. {report.cogs.toFixed(2)}</span>
-                  <span className="stat-sub">GRN purchases in selected period</span>
+                  <span className="stat-sub">{isFranchiseAdmin ? 'Branch GRN purchases' : 'Main branch and warehouse GRNs'}</span>
                 </div>
                 <div className="stat-card glass-light">
                   <span className="stat-icon">📈</span>
@@ -606,7 +609,7 @@ export default function Reports() {
                 </div>
                 <div className="stat-card glass-light">
                   <span className="stat-icon">🏆</span>
-                  <span className="stat-label">Estimated Cash Available</span>
+                  <span className="stat-label">Estimated Cash in Drawer</span>
                   <span className={`stat-value ${report.cashAvailable >= 0 ? 'green' : 'red'}`}>
                     Rs. {report.cashAvailable.toFixed(2)}
                   </span>
@@ -619,15 +622,17 @@ export default function Reports() {
               </p>
 
               <div className="reports-cash-calculation panel glass-light">
-                <h4>Cash available calculation</h4>
+                <h4>Cash in drawer calculation</h4>
                 {!isFranchiseAdmin && <div><span>Opening cash balance</span><strong>Rs. {(openingBalance.amount ?? 0).toFixed(2)}</strong></div>}
+                <div><span>Less: GRN purchases{!isFranchiseAdmin && ' (main branch and warehouse)'}</span><strong>− Rs. {report.cogs.toFixed(2)}</strong></div>
+                <div><span>Remaining opening cash{isFranchiseAdmin && ' (opening cash excluded)'}</span><strong>Rs. {report.remainingOpeningBalance.toFixed(2)}</strong></div>
                 <div><span>Total sales</span><strong>Rs. {report.revenue.toFixed(2)}</strong></div>
-                <div><span>Less: operating expenses</span><strong>− Rs. {report.operatingExpenses.toFixed(2)}</strong></div>
-                <div><span>Less: COGS</span><strong>− Rs. {report.cogs.toFixed(2)}</strong></div>
+                <div><span>Less: expenses (including estimated wastage)</span><strong>− Rs. {report.operatingExpenses.toFixed(2)}</strong></div>
+                <div><span>Drawer gross profit: sales after expenses (before GRNs)</span><strong>Rs. {report.salesAfterExpenses.toFixed(2)}</strong></div>
                 <div><span>Less: card sales</span><strong>− Rs. {report.paymentSales.card.toFixed(2)}</strong></div>
                 <div><span>Less: online sales</span><strong>− Rs. {report.paymentSales.online.toFixed(2)}</strong></div>
                 <div className="reports-cash-total">
-                  <span>Estimated cash available</span>
+                  <span>Estimated cash in drawer</span>
                   <strong className={report.cashAvailable >= 0 ? 'green' : 'red'}>Rs. {report.cashAvailable.toFixed(2)}</strong>
                 </div>
               </div>
@@ -664,7 +669,7 @@ export default function Reports() {
                       <td />
                     </tr>
                     <tr>
-                      <td>GRN purchases (by purchase date)</td>
+                      <td>GRN purchases {currentPeriod ? '(by recording time)' : '(by purchase date)'}</td>
                       <td>− Rs. {report.cogs.toFixed(2)}</td>
                     </tr>
                     <tr className="pl-total">
@@ -732,7 +737,7 @@ export default function Reports() {
                   </tbody>
                 </table>
                 <p className="panel-hint">
-                  GRN totals include purchases for the selected period and branch. Wastage is
+                  GRN totals include purchases for the selected period and {isFranchiseAdmin ? 'branch' : 'main branch and warehouse'}. Wastage is
                   deducted separately and may overlap with purchased stock.
                 </p>
               </div>

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { getBusinessDate, getBusinessDayTimestampRange, isWithinBusinessDayRange } from './businessDay.js';
-import { isInCurrentPeriod, loadCurrentPeriods } from './currentPeriods.js';
+import { isInCurrentPeriod, isPurchaseInCurrentPeriod, loadCurrentPeriods } from './currentPeriods.js';
 
 test('business dates include overnight and morning transactions until 3 PM Colombo time', () => {
   assert.equal(getBusinessDate('2026-12-27T09:29:59Z'), '2026-12-26');
@@ -28,4 +28,16 @@ test('each branch uses its own latest day-end, including fallback for branches w
   assert.equal(isInCurrentPeriod('2026-12-26T20:00:00Z', 'main', periods), false);
   assert.equal(isInCurrentPeriod('2026-12-26T09:30:00Z', 'other', periods), true);
   assert.throws(() => isInCurrentPeriod(null, 'main', periods), /timestamp/);
+});
+
+test('warehouse GRNs use the main drawer day-end cutoff', () => {
+  const periods = {
+    fallback: '2026-12-26T09:30:00Z',
+    cutoffs: { main: '2026-12-26T20:00:00Z', north: '2026-12-26T19:00:00Z' },
+  };
+  assert.equal(isPurchaseInCurrentPeriod({ branch_type: 'warehouse', created_at: '2026-12-26T19:30:00Z' }, 'main', periods), false);
+  assert.equal(isPurchaseInCurrentPeriod({ branch_type: 'warehouse', created_at: '2026-12-26T20:00:00Z' }, 'main', periods), false);
+  assert.equal(isPurchaseInCurrentPeriod({ branch_type: 'warehouse', created_at: '2026-12-26T20:00:01Z' }, 'main', periods), true);
+  assert.equal(isPurchaseInCurrentPeriod({ branch_type: 'north', created_at: '2026-12-26T19:30:00Z' }, 'north', periods), true);
+  assert.equal(isPurchaseInCurrentPeriod({ branch_type: 'warehouse', created_at: '2026-12-26T09:30:00Z' }, 'main', { ...periods, cutoffs: {} }), true);
 });

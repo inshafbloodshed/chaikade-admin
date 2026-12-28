@@ -28,3 +28,10 @@ export function isInCurrentPeriod(timestamp, branch, periods) {
   const cutoff = periods.cutoffs[branch || 'main'];
   return cutoff ? time > Date.parse(cutoff) : time >= Date.parse(periods.fallback);
 }
+
+export function isPurchaseInCurrentPeriod(purchase, reportBranch, periods) {
+  const branch = reportBranch === 'main' && purchase.branch_type === 'warehouse'
+    ? 'main'
+    : purchase.branch_type;
+  return isInCurrentPeriod(purchase.created_at, branch, periods);
+}
