@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { saveRecipeBatch } from './saveRecipeBatch.js';
+import { removeSavedRecipeIngredient, saveRecipeBatch } from './saveRecipeBatch.js';
 
 test('saves each product and its ingredients to the selected scope', async () => {
   const calls = [];
@@ -53,4 +53,37 @@ test('reports database errors returned by Supabase', async () => {
   assert.deepEqual(result.savedProducts, []);
   assert.equal(result.failedProduct, product);
   assert.equal(result.error, failure);
+});
+
+test('removing a saved material preserves the other materials and their quantities', async () => {
+  const calls = [];
+  const client = { rpc: async (name, args) => { calls.push({ name, args }); return { error: null }; } };
+  const product = { id: 'tea', name: 'Tea' };
+  const recipe = [
+    { raw_product_id: 'milk', qty_per_unit: '0.125' },
+    { raw_product_id: 'water', qty_per_unit: 0.5 },
+  ];
+
+  const result = await removeSavedRecipeIngredient(client, 'main', product, recipe, 'milk');
+
+  assert.equal(result.error, null);
+  assert.deepEqual(calls, [{
+    name: 'save_admin_product_recipe',
+    args: { p_branch_type: 'main', p_product_id: 'tea', p_ingredients: [{ ingredient_id: 'water', quantity: 0.5 }] },
+  }]);
+  assert.equal(recipe.length, 2);
+});
+
+test('reports an error when removing a saved material fails', async () => {
+  const failure = { message: 'Not authorized' };
+  const result = await removeSavedRecipeIngredient(
+    { rpc: async () => ({ error: failure }) },
+    '*',
+    { id: 'tea', name: 'Tea' },
+    [{ raw_product_id: 'milk', qty_per_unit: 1 }, { raw_product_id: 'water', qty_per_unit: 2 }],
+    'milk'
+  );
+
+  assert.equal(result.error, failure);
+  assert.deepEqual(result.savedProducts, []);
 });

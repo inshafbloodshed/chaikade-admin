@@ -3,6 +3,7 @@ import { supabase } from '../lib/supabase';
 import AdminSidebar from '../components/AdminSidebar';
 import { getProfile } from '../lib/auth';
 import { recipeAvailability, recipesForBranch } from '../lib/recipeStock';
+import { fetchAllRows } from '../lib/fetchAllRows';
 import { getBusinessDayTimestampRange, getCurrentBusinessDate } from '../lib/businessDay';
 import './DayEndAdmin.css';
 
@@ -170,7 +171,9 @@ export default function DayEndAdmin() {
             .eq('branch_type', branch)
             .gte('created_at', startIso)
             .lt('created_at', endExclusiveIso),
-          supabase.from('product_recipes').select('*'),
+          fetchAllRows(() => supabase.rpc('get_stock_recipes', { p_branch: branch })
+            .order('trigger_product_id').order('raw_product_id').order('source'))
+            .then((data) => ({ data, error: null }), (error) => ({ data: null, error })),
         ]);
       if (requestId !== detailRequest.current) return;
       const verificationError = stockError || productsError || wastageError || recipeError;
@@ -216,7 +219,10 @@ export default function DayEndAdmin() {
           ? (prods || []).find((p) => String(p.id) === String(m.product_id))
           : findProduct(m.item_name);
         const captured = Object.prototype.hasOwnProperty.call(m, 'expected_qty');
-        const actualQty = captured ? Number(m.expected_qty) : matched ? Number(stockByProduct[matched.id] ?? 0) : null;
+        const conflict = captured ? Boolean(m.recipe_conflict)
+          : Boolean(matched && branchRecipes[String(matched.id)]?.some((rule) => rule.conflict));
+        const actualQty = conflict || (captured && m.expected_qty == null)
+          ? null : captured ? Number(m.expected_qty) : matched ? Number(stockByProduct[matched.id] ?? 0) : null;
         const cashierQty = m.qty === null || m.qty === undefined ? null : Number(m.qty);
         return {
           item_name: m.item_name,
@@ -227,6 +233,7 @@ export default function DayEndAdmin() {
           product_id: matched?.id || null,
           matched_name: matched?.name || null,
           captured,
+          conflict,
         };
       });
 
@@ -660,7 +667,7 @@ export default function DayEndAdmin() {
                                 <td>
                                   {c.diff === null ? (
                                     <span className="verify-note">
-                                      {c.cashier_qty === null ? 'Not counted' : 'Not linked to a product'}
+                                      {c.conflict ? 'Recipe conflict' : c.cashier_qty === null ? 'Not counted' : 'Not linked to a product'}
                                     </span>
                                   ) : c.diff === 0 ? (
                                     <span className="verify-ok">✓ Match</span>

@@ -279,6 +279,27 @@
   display: none;
 }
 
+.reports-recipe-cost-list {
+  display: grid;
+  gap: 18px;
+  margin-top: 16px;
+}
+
+.reports-recipe-cost-product {
+  min-width: 0;
+  padding-top: 14px;
+  border-top: 1px solid #f1ede8;
+}
+
+.reports-recipe-cost-product h5 {
+  color: #463629;
+  font-size: 14px;
+}
+
+.reports-recipe-cost-table {
+  overflow-x: auto;
+}
+
 .reports-opening-balance h4 {
   color: #302317;
   font-size: 15px;

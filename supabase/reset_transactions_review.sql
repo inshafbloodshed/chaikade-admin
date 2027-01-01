@@ -2,9 +2,13 @@
 -- Back up the database, stop all apps/writes, and test on a restored copy first.
 -- The original database schema is not included in this repository. Check for
 -- additional transaction tables and custom triggers before using this script.
+-- Apply all migrations through 20261228010000 before running this script.
 -- Run in the Supabase SQL Editor as a database owner, not through the app.
 -- The final ROLLBACK makes this a dry run. After reviewing the output, replace
 -- it with COMMIT only when you are ready to permanently apply the reset.
+-- Product and GRN catalog details, prices, recipes, accounts, branches,
+-- employees, and royalty schedules are retained. The GRN catalog's last-used
+-- metadata is also retained. Dine-in ticket numbering restarts at 1.
 
 BEGIN;
 
@@ -17,6 +21,7 @@ LOCK TABLE
   public.stock_movements, public.stock_updates,
   public.royalty_payments, public.royalty_dues,
   public.employee_salary_records, public.other_expenses,
+  public.report_opening_balances, public.dinein_ticket_counters,
   public.products, public.branch_stock, public.warehouse_stock, public.petty_cash
 IN ACCESS EXCLUSIVE MODE;
 
@@ -32,7 +37,8 @@ TRUNCATE TABLE
   public.wastage, public.day_end, public.manual_stock,
   public.stock_movements, public.stock_updates,
   public.royalty_payments, public.royalty_dues,
-  public.employee_salary_records, public.other_expenses
+  public.employee_salary_records, public.other_expenses,
+  public.report_opening_balances, public.dinein_ticket_counters
 RESTRICT;
 
 UPDATE public.products SET qty = 0 WHERE qty IS DISTINCT FROM 0;
@@ -64,7 +70,8 @@ BEGIN
     'order_items', 'orders', 'purchase_items', 'purchases',
     'petty_cash_expenses', 'petty_cash_reimbursements', 'wastage', 'day_end',
     'manual_stock', 'stock_movements', 'stock_updates', 'royalty_payments',
-    'royalty_dues', 'employee_salary_records', 'other_expenses'
+    'royalty_dues', 'employee_salary_records', 'other_expenses',
+    'report_opening_balances', 'dinein_ticket_counters'
   ] LOOP
     EXECUTE format('SELECT count(*) FROM public.%I', table_name) INTO remaining;
     IF remaining <> 0 THEN
@@ -79,6 +86,8 @@ SELECT
   (SELECT count(*) FROM public.orders) AS remaining_orders,
   (SELECT count(*) FROM public.purchases) AS remaining_purchases,
   (SELECT count(*) FROM public.day_end) AS remaining_day_ends,
+  (SELECT count(*) FROM public.report_opening_balances) AS remaining_opening_balances,
+  (SELECT count(*) FROM public.dinein_ticket_counters) AS remaining_ticket_counters,
   (SELECT count(*) FROM public.branch_stock WHERE qty IS DISTINCT FROM 0) AS nonzero_branch_stock,
   (SELECT count(*) FROM public.warehouse_stock WHERE qty IS DISTINCT FROM 0) AS nonzero_warehouse_stock,
   (SELECT count(*) FROM public.petty_cash WHERE balance IS DISTINCT FROM 0) AS nonzero_petty_cash;

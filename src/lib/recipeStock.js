@@ -11,8 +11,25 @@ export function recipesForBranch(rows, branch) {
   ]));
 }
 
+export function combinedRecipesForBranch(rows, branch) {
+  const grouped = {};
+  for (const source of ['admin', 'cashier']) {
+    const effective = recipesForBranch(rows.filter((row) => row.source === source), branch);
+    for (const [productId, rules] of Object.entries(effective)) {
+      if (!grouped[productId]) grouped[productId] = [];
+      grouped[productId].push(...rules);
+    }
+  }
+  return Object.fromEntries(Object.entries(grouped).map(([productId, rules]) => {
+    const counts = new Map();
+    rules.forEach((rule) => counts.set(String(rule.raw_product_id), (counts.get(String(rule.raw_product_id)) || 0) + 1));
+    return [productId, rules.map((rule) => ({ ...rule, conflict: counts.get(String(rule.raw_product_id)) > 1 }))];
+  }));
+}
+
 export function recipeAvailability(rules, stockById) {
   if (!rules?.length) return null;
+  if (rules.some((rule) => rule.conflict)) return 0;
   return Math.max(0, Math.min(...rules.map((rule) => {
     const perItem = Number(rule.qty_per_unit);
     const stock = Number(stockById[String(rule.raw_product_id)] ?? 0);

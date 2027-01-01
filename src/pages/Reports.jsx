@@ -4,6 +4,7 @@ import AdminSidebar from '../components/AdminSidebar';
 import { getProfile } from '../lib/auth';
 import { fetchAllRows } from '../lib/fetchAllRows';
 import { calculatePurchaseProfit, calculateCashAvailable } from '../lib/purchaseProfit';
+import { calculateRecipeCostEstimate } from '../lib/recipeCostEstimate';
 import { isInCurrentPeriod, isPurchaseInCurrentPeriod, loadCurrentPeriods } from '../lib/currentPeriods';
 import { startDashboardLiveRefresh } from '../lib/dashboardLiveRefresh';
 import { getReportOpeningBalanceKey } from '../lib/reportOpeningBalance';
@@ -16,7 +17,7 @@ import {
 } from '../lib/businessDay';
 
 const REPORT_REFRESH_OPTIONS = {
-  tables: ['orders', 'order_items', 'purchases', 'purchase_items', 'petty_cash_expenses', 'other_expenses', 'wastage', 'day_end', 'report_opening_balances'],
+  tables: ['orders', 'order_items', 'purchases', 'purchase_items', 'petty_cash_expenses', 'other_expenses', 'wastage', 'day_end', 'report_opening_balances', 'admin_product_recipes', 'products'],
   events: ['INSERT', 'UPDATE', 'DELETE'],
 };
 
@@ -87,6 +88,8 @@ export default function Reports() {
   const [ordersLoadError, setOrdersLoadError] = useState('');
   const [purchasesLoadError, setPurchasesLoadError] = useState('');
   const [reportLoadError, setReportLoadError] = useState('');
+  const [recipeCostError, setRecipeCostError] = useState('');
+  const [recipeCost, setRecipeCost] = useState(null);
   const loadRequestRef = useRef(0);
   const loadDataRef = useRef(null);
   const [openingBalance, setOpeningBalance] = useState({ key: '', amount: null });
@@ -181,6 +184,15 @@ export default function Reports() {
       }
       return query;
     };
+    const createCostPurchasesQuery = () => {
+      let query = supabase.from('purchases')
+        .select('id, grn_number, purchase_date, created_at, branch_type, purchase_items(product_id, unit, unit_price)')
+        .lte('purchase_date', toDate)
+        .order('id', { ascending: true });
+      return scopedBranch === 'main'
+        ? query.or('branch_type.eq.main,branch_type.eq.warehouse,branch_type.is.null')
+        : query.eq('branch_type', scopedBranch);
+    };
     if (scopedBranch === 'main') {
       pettyQ = pettyQ.or('branch_type.eq.main,branch_type.is.null');
       wastageQ = wastageQ.or('branch_type.eq.main,branch_type.is.null');
@@ -196,6 +208,7 @@ export default function Reports() {
       { data: otherExpensesData, error: otherExpensesError },
       { data: purchasesData, error: purchasesError },
       { data: openingData, error: openingError },
+      { data: costData, error: costError },
     ] = await Promise.all([
       fetchAllRows(createOrdersQuery).then(
         (data) => ({ data, error: null }),
@@ -220,6 +233,15 @@ export default function Reports() {
       openingKey
         ? supabase.from('report_opening_balances').select('amount').eq('period_key', openingKey).maybeSingle()
         : Promise.resolve({ data: null, error: null }),
+      Promise.all([
+        fetchAllRows(() => supabase.from('admin_product_recipes')
+          .select('id, branch_type, trigger_product_id, raw_product_id, qty_per_unit').order('id')),
+        fetchAllRows(() => supabase.from('products').select('id, name, unit').order('id')),
+        fetchAllRows(createCostPurchasesQuery),
+      ]).then(
+        (data) => ({ data, error: null }),
+        (error) => ({ data: null, error })
+      ),
     ]);
     if (requestId !== loadRequestRef.current) return;
     if (pettyError || wastageError || openingError) {
@@ -269,6 +291,16 @@ export default function Reports() {
         });
       });
     });
+
+    try {
+      if (costError) throw costError;
+      if (ordersError) throw ordersError;
+      setRecipeCost(calculateRecipeCostEstimate(oi, costData[0], costData[1], costData[2], scopedBranch));
+      setRecipeCostError('');
+    } catch (error) {
+      setRecipeCost(null);
+      setRecipeCostError(`Unable to calculate recipe COGS: ${error.message || 'Unknown error.'}`);
+    }
 
     // Flatten purchase_items
     const pi = [];
@@ -831,6 +863,70 @@ export default function Reports() {
                   </>
                 )}
               </div>
+              <section className="panel glass-light">
+                <div className="panel-header">
+                  <h4>Recipe-based COGS estimate</h4>
+                </div>
+                <p className="panel-hint">
+                  Selected sales × current admin recipes × the latest GRN price dated on or before {toDate}.
+                  {isFranchiseAdmin ? ' Prices use your branch GRNs.' : ' Prices use main-branch and warehouse GRNs.'}
+                  {' '}Prices and recipes can differ from those at the time of sale. This estimate does not change the report totals or cash drawer.
+                </p>
+                {recipeCostError ? (
+                  <div className="error" role="alert">{recipeCostError}</div>
+                ) : !recipeCost ? (
+                  <div className="empty-small">Recipe cost estimate unavailable.</div>
+                ) : recipeCost.rows.length === 0 ? (
+                  <div className="empty-small">No sales in this period.</div>
+                ) : (
+                  <>
+                    <p className="reports-period-note">
+                      {recipeCost.incomplete ? 'Incomplete estimate — priced materials only' : 'Estimated recipe COGS'}: Rs. {recipeCost.pricedTotal.toFixed(2)}
+                      {recipeCost.incomplete && '. Add recipes or compatible GRN prices for the missing items; the actual total is unknown.'}
+                    </p>
+                    <div className="reports-recipe-cost-list">
+                      {recipeCost.rows.map((product) => (
+                        <article key={product.id || `unlinked:${product.name}`} className="reports-recipe-cost-product">
+                          <h5>{product.name} · {product.quantity} sold</h5>
+                          {!product.ingredients.length ? (
+                            <p className="panel-hint">No linked product or saved admin recipe; cost unavailable.</p>
+                          ) : (
+                            <>
+                              <div className="reports-recipe-cost-table">
+                                <table className="pl-table">
+                                  <thead>
+                                    <tr><th>Material</th><th>Per product</th><th>Total used</th><th>GRN unit price</th><th>Estimated cost</th></tr>
+                                  </thead>
+                                  <tbody>
+                                    {product.ingredients.map((item) => (
+                                      <tr key={item.id}>
+                                        <td>{item.name}</td>
+                                        <td>{item.perProduct} {item.unit}</td>
+                                        <td>{Number(item.quantity.toFixed(6))} {item.unit}</td>
+                                        <td>
+                                          {item.unitPrice === null
+                                            ? item.ambiguousPrice
+                                              ? 'Unavailable (conflicting prices in latest GRN)'
+                                              : `Unavailable${item.purchaseUnit ? ` (GRN unit: ${item.purchaseUnit})` : ''}`
+                                            : <>Rs. {Number(item.unitPrice.toFixed(6))} / {item.unit}<br /><small>{item.grnNumber || 'GRN'} · {item.purchaseDate} · {item.purchaseBranch}</small></>}
+                                        </td>
+                                        <td>{item.cost === null ? 'Unavailable' : `Rs. ${item.cost.toFixed(2)}`}</td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                              <p className="panel-hint">
+                                Product total: {product.total === null ? 'Incomplete' : `Rs. ${product.total.toFixed(2)}`}
+                              </p>
+                            </>
+                          )}
+                        </article>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </section>
             </>
           )}
         </section>

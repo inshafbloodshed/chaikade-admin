@@ -15,6 +15,7 @@ const DASHBOARD_TABLES = [
   'branch_stock',
   'franchise_branches',
   'product_recipes',
+  'admin_product_recipes',
 ];
 
 let nextChannelId = 0;

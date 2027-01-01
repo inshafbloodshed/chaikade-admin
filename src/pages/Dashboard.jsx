@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 import AdminSidebar from '../components/AdminSidebar';
 import { getProfile } from '../lib/auth';
-import { recipeAvailability, recipesForBranch } from '../lib/recipeStock';
+import { recipeAvailability, combinedRecipesForBranch } from '../lib/recipeStock';
 import { fetchAllRows } from '../lib/fetchAllRows';
 import { startDashboardLiveRefresh } from '../lib/dashboardLiveRefresh';
 import { isInCurrentPeriod, loadCurrentPeriods } from '../lib/currentPeriods';
@@ -200,6 +200,7 @@ export default function Dashboard() {
         branchStockData,
         branchData,
         recipeData,
+        adminRecipeData,
       ] = await Promise.all([
         fetchAllRows(() => createOrdersQuery(fromIso, toExclusiveIso)),
         fetchAllRows(() => createOrdersQuery(previousStartIso, previousEndIso)),
@@ -212,6 +213,7 @@ export default function Dashboard() {
         fetchAllRows(createBranchStockQuery),
         fetchAllRows(createBranchesQuery),
         fetchAllRows(() => supabase.from('product_recipes').select('*').order('id', { ascending: true })),
+        fetchAllRows(() => supabase.from('admin_product_recipes').select('*').order('id', { ascending: true })),
       ]);
 
       if (requestId !== loadRequestRef.current) return;
@@ -235,7 +237,10 @@ export default function Dashboard() {
         : isWithinBusinessDayRange(expense.created_at, fromDate, toDate)));
       setWarehouse(warehouseData);
       setBranchStock(branchStockData);
-      setRecipeRows(recipeData);
+      setRecipeRows([
+        ...recipeData.map((row) => ({ ...row, source: 'cashier' })),
+        ...adminRecipeData.map((row) => ({ ...row, source: 'admin' })),
+      ]);
 
       const branchOptionsData = [{ key: 'main', label: 'Main Branch' }];
       (branchData || []).forEach((branch) => {
@@ -303,7 +308,7 @@ export default function Dashboard() {
     : branchFilter;
   const recipeMaps = useMemo(() => {
     const branches = new Set(['main', ...allBranches.map((branch) => branch.key), ...branchStock.map((row) => row.branch_type || 'main')]);
-    return Object.fromEntries([...branches].map((branch) => [branch, recipesForBranch(recipeRows, branch)]));
+    return Object.fromEntries([...branches].map((branch) => [branch, combinedRecipesForBranch(recipeRows, branch)]));
   }, [allBranches, branchStock, recipeRows]);
 
   // ---- Images by product name + id ----
@@ -694,7 +699,9 @@ export default function Dashboard() {
                               </div>
                             </div>
                             <span className="list-qty red-text">
-                              {q} remaining · min {p.min_qty ?? 0}
+                              {recipeMaps[branch]?.[String(p.id)]?.some((rule) => rule.conflict)
+                                ? 'Recipe conflict: remove the duplicate material'
+                                : `${q} remaining · min ${p.min_qty ?? 0}`}
                             </span>
                             {profile?.role !== 'franchise_admin' && (
                               <span className="list-branch">Warehouse {wh}</span>

@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { getProfile } from '../lib/auth';
-import { saveRecipeBatch } from '../lib/saveRecipeBatch';
+import { removeSavedRecipeIngredient, saveRecipeBatch } from '../lib/saveRecipeBatch';
 import { fetchAllRows } from '../lib/fetchAllRows';
+import { recipesForBranch } from '../lib/recipeStock';
 import AdminSidebar from '../components/AdminSidebar';
 import './ProductRecipes.css';
 
@@ -26,6 +27,7 @@ export default function ProductRecipes({ initialProductId = null, embedded = fal
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const editorRef = useRef(null);
 
   const isFranchiseAdmin = profile?.role === 'franchise_admin';
   const franchiseBranch = profile?.branch;
@@ -63,13 +65,14 @@ export default function ProductRecipes({ initialProductId = null, embedded = fal
       setProfile(profile);
 
       const [
-        { data: productRows, error: productError },
+        productRows,
         { data: branchRows, error: branchError },
         { data: cashierRows, error: cashierError },
         recipeRows,
         usageRows,
       ] = await Promise.all([
-        supabase.from('products').select('id, name, category, is_raw, unit, branch_type').order('name'),
+        fetchAllRows(() => supabase.from('products')
+          .select('id, name, category, is_raw, unit, branch_type').order('name').order('id')),
         supabase.from('franchise_branches').select('branch_key, display_name').eq('active', true),
         isFranchiseAdmin
           ? Promise.resolve({ data: [], error: null })
@@ -81,7 +84,6 @@ export default function ProductRecipes({ initialProductId = null, embedded = fal
           .order('branch_type').order('product_id').order('ingredient_id')),
       ]);
 
-      if (productError) throw productError;
       if (branchError) throw branchError;
       if (cashierError) throw cashierError;
 
@@ -124,15 +126,9 @@ export default function ProductRecipes({ initialProductId = null, embedded = fal
 
   useEffect(() => { loadData(); }, [loadData]);
 
-  const recipeForProduct = (id) => {
-    const matching = recipes.filter(
-      (recipe) => recipe.branch_type === scope && recipe.trigger_product_id === id
-    );
-    if (matching.length || scope === '*') return matching;
-    return recipes.filter(
-      (recipe) => recipe.branch_type === '*' && recipe.trigger_product_id === id
-    );
-  };
+  const effectiveRecipes = useMemo(() => recipesForBranch(recipes, scope), [recipes, scope]);
+  const recipeForProduct = (id) => effectiveRecipes[id] || [];
+  const savedProducts = sellableProducts.filter((product) => recipeForProduct(product.id).length > 0);
   const matchingRecipeForProduct = (id) => recipes.filter(
     (recipe) => recipe.branch_type === scope && recipe.trigger_product_id === id
   );
@@ -232,13 +228,19 @@ export default function ProductRecipes({ initialProductId = null, embedded = fal
     }
   };
 
-  const removeRecipe = async (targetProduct) => {
+  const removeRecipe = async (targetProduct, removingLastMaterial = false) => {
     const matchingRecipe = matchingRecipeForProduct(targetProduct.id);
     if (!matchingRecipe.length) return;
     const confirmation = scope === '*'
       ? `Remove the all-branches recipe for ${targetProduct.name}? Branch-specific recipes will remain unchanged.`
-      : `Remove the branch-specific recipe for ${targetProduct.name} and inherit the all-branches recipe instead?`;
-    if (!window.confirm(confirmation)) return;
+      : inheritedRecipeForProduct(targetProduct.id).length
+        ? `Remove the branch-specific recipe for ${targetProduct.name} and inherit the all-branches recipe instead?`
+        : `Remove the branch-specific recipe for ${targetProduct.name}?`;
+    const draftWarning = Object.prototype.hasOwnProperty.call(drafts, targetProduct.id)
+      ? ' Unsaved edits for this product will be discarded.'
+      : '';
+    const lastMaterialWarning = removingLastMaterial ? 'This is the last material. ' : '';
+    if (!window.confirm(lastMaterialWarning + confirmation + draftWarning)) return;
     setError('');
     setNotice('');
     setSaving(true);
@@ -277,6 +279,49 @@ export default function ProductRecipes({ initialProductId = null, embedded = fal
     }
   };
 
+  const removeIngredient = async (product, ingredient) => {
+    const recipe = matchingRecipeForProduct(product.id);
+    if (recipe.length === 1) {
+      await removeRecipe(product, true);
+      return;
+    }
+    const ingredientName = rawMaterials.find((material) => material.id === ingredient.raw_product_id)?.name || 'this material';
+    const draftWarning = Object.prototype.hasOwnProperty.call(drafts, product.id)
+      ? ' Unsaved edits for this product will be discarded.'
+      : '';
+    if (!window.confirm(`Remove ${ingredientName} from ${product.name}'s saved recipe?${draftWarning}`)) return;
+    setError('');
+    setNotice('');
+    setSaving(true);
+    try {
+      const { error: saveError } = await removeSavedRecipeIngredient(
+        supabase, scope, product, recipe, ingredient.raw_product_id
+      );
+      if (saveError) throw saveError;
+      const refreshError = await loadData();
+      if (refreshError) {
+        setError(`Material removed, but unable to refresh recipes: ${refreshError}`);
+      } else {
+        setDrafts((current) => {
+          const next = { ...current };
+          delete next[product.id];
+          return next;
+        });
+        setNotice(`${ingredientName} removed from ${product.name}'s recipe.`);
+      }
+      try {
+        await onChange?.();
+      } catch (changeError) {
+        setNotice('');
+        setError((current) => `${current ? `${current} ` : ''}Material was removed, but the product list could not be refreshed: ${changeError.message || 'Unknown error.'}`);
+      }
+    } catch (removeError) {
+      setError(`Unable to remove material: ${removeError.message || 'Unknown error.'}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const selectedScopeLabel = branches.find((branch) => branch.key === scope)?.label || scope;
   const visibleUsage = scope === '*'
     ? usage
@@ -292,7 +337,7 @@ export default function ProductRecipes({ initialProductId = null, embedded = fal
             <p>
               {isFranchiseAdmin
                 ? `Manage recipes for ${selectedScopeLabel}. Changes apply only to your franchise.`
-                : 'Manage recipes for calculating ingredient usage. Cashier stock links are separate.'}
+                : 'Manage admin recipes. Materials from both recipe lists are deducted when products are sold.'}
             </p>
           </div>
           {!isFranchiseAdmin && (
@@ -332,8 +377,9 @@ export default function ProductRecipes({ initialProductId = null, embedded = fal
           {loading ? (
             <div className="empty-small">Loading recipes…</div>
           ) : activeTab === 'recipes' ? (
+            <>
             <div className="recipe-layout">
-              <section className="recipe-editor glass-light">
+              <section className="recipe-editor glass-light" ref={editorRef}>
                 <div className="recipe-section-heading">
                   <div>
                     <span className="recipe-eyebrow">RECIPE SETUP · {selectedScopeLabel}</span>
@@ -483,7 +529,7 @@ export default function ProductRecipes({ initialProductId = null, embedded = fal
                       </div>
                     )}
                     <div className="recipe-batch-actions">
-                      <span>{selectedProducts.length} product{selectedProducts.length === 1 ? '' : 's'} in this batch</span>
+                      <span>{savedProducts.length} saved recipe{savedProducts.length === 1 ? '' : 's'}</span>
                       <button className="admin-refresh-btn" type="button" onClick={saveRecipe} disabled={saving || !selectedProducts.length}>
                         {saving ? 'Saving…' : 'Save all recipes'}
                       </button>
@@ -520,10 +566,89 @@ export default function ProductRecipes({ initialProductId = null, embedded = fal
                   );
                 })}
                 <div className="recipe-stock-note">
-                  These recipes calculate ingredient usage from sales. Cashier links independently control stock deductions.
+                  Admin and cashier materials are both deducted on sales. Do not add the same material to both lists for the same product and branch.
                 </div>
               </aside>
             </div>
+            <section className="recipe-saved glass-light">
+              <div className="recipe-section-heading">
+                <div>
+                  <span className="recipe-eyebrow">SAVED RECIPES · {selectedScopeLabel}</span>
+                  <h3>Saved recipes</h3>
+                  {scope !== '*' && (
+                    <p className="recipe-description">Branch recipes override all-branches recipes.</p>
+                  )}
+                </div>
+              </div>
+              {savedProducts.length === 0 ? (
+                <p className="recipe-empty">No saved recipes for this scope yet.</p>
+              ) : (
+                <div className="recipe-saved-list">
+                  {savedProducts.map((product) => {
+                    const savedRecipe = recipeForProduct(product.id);
+                    const inherited = scope !== '*' && savedRecipe[0].branch_type === '*';
+                    return (
+                      <article className="recipe-product-card" key={product.id}>
+                        <div className="recipe-product-heading">
+                          <h4>{product.name}</h4>
+                          <div className="recipe-saved-actions">
+                            <button
+                              className="recipe-secondary"
+                              type="button"
+                              disabled={saving}
+                              onClick={() => {
+                                setSelectedProductIds((current) => current.includes(product.id)
+                                  ? current
+                                  : [...current, product.id]);
+                                editorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                              }}
+                              aria-label={`Edit recipe for ${product.name}`}
+                            >
+                              Edit recipe
+                            </button>
+                            <button
+                              className="recipe-remove recipe-remove-scope"
+                              type="button"
+                              disabled={saving || inherited}
+                              onClick={() => removeRecipe(product)}
+                              aria-label={`Delete recipe for ${product.name}`}
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </div>
+                        {inherited && (
+                          <p className="recipe-empty">Using all-branches recipe. Manage the original recipe to remove it or its materials.</p>
+                        )}
+                        <ul>
+                          {savedRecipe.map((item) => {
+                            const ingredient = rawMaterials.find((material) => material.id === item.raw_product_id);
+                            return (
+                              <li key={item.raw_product_id}>
+                                <span>{ingredient?.name || 'Unknown ingredient'}</span>
+                                <div className="recipe-saved-actions">
+                                  <strong>{item.qty_per_unit} {ingredient?.unit || ''}</strong>
+                                  <button
+                                    className="recipe-remove"
+                                    type="button"
+                                    disabled={saving || inherited}
+                                    onClick={() => removeIngredient(product, item)}
+                                    aria-label={`Remove ${ingredient?.name || 'ingredient'} from ${product.name}'s saved recipe`}
+                                  >
+                                    Remove
+                                  </button>
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+            </>
           ) : (
             <section className="recipe-usage glass-light">
               <div className="recipe-section-heading">

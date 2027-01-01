@@ -20,3 +20,13 @@ export async function saveRecipeBatch(client, scope, products) {
 
   return { savedProducts, failedProduct: null, error: null };
 }
+
+export function removeSavedRecipeIngredient(client, scope, product, recipe, ingredientId) {
+  return saveRecipeBatch(client, scope, [{
+    id: product.id,
+    name: product.name,
+    ingredients: recipe
+      .filter((item) => item.raw_product_id !== ingredientId)
+      .map((item) => ({ ingredient_id: item.raw_product_id, quantity: item.qty_per_unit })),
+  }]);
+}

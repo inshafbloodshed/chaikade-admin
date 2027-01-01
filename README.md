@@ -1,5 +1,20 @@
 # React + Vite
 
+## Transaction reset review
+
+`supabase/reset_transactions_review.sql` is a rollback-only review script for
+all branches. It clears known transaction records, saved report opening balances,
+and dine-in ticket counters, and zeroes stock quantities and petty-cash balances.
+Products, prices, recipes, accounts, branches, employees, and settings are kept.
+The GRN catalog and its last-used metadata are also kept.
+
+The original database schema is not in this repository, so review the live schema
+for additional history tables and custom triggers. Back up the database, stop all
+app writes, and test the script on a restored copy before considering a live
+reset. Run it as a database owner after applying all migrations; it ends with
+`ROLLBACK` and makes no permanent changes unless deliberately changed to
+`COMMIT`. It does not reset identity sequences or data outside the database.
+
 ## Live dashboard
 
 Apply `supabase/migrations/20261224040000_dashboard_realtime.sql` to enable
@@ -21,9 +36,10 @@ to when they were recorded; historical filters use their selected dates.
 
 ## Recipe-backed stock
 
-Branch availability for a product with cashier stock links is the number of whole items
-that can be made from that branch's raw materials. Branch-specific links
-override all-branches recipes. The products page sums branch availability
+Branch availability for a recipe-backed product is the number of whole items
+that can be made from the combined admin and cashier materials for that branch.
+Each list's branch-specific recipes independently override its all-branches
+recipes. The products page sums branch availability
 separately from stored warehouse stock; update or distribute raw materials
 instead of editing derived branch quantities.
 
@@ -32,6 +48,30 @@ submission. Older reports without captured stock compare against current stock.
 Recipe-product wastage deducts the recipe ingredients, not separate product
 stock. Apply `supabase/migrations/20261223030000_day_end_product_stock.sql`
 before deploying the updated cashier day-end workflow.
+
+Normal cashier order saves can use the atomic stock workflow in
+`supabase/migrations/20270101010000_atomic_cashier_orders.sql`. Complete all
+active dine-in orders and pause sales before applying it, then update every
+cashier device to the matching cashier app before resuming sales. Old cashier
+versions cannot place or edit normal orders after this migration. Pending
+takeaway orders continue to use their existing atomic workflow.
+
+Apply `supabase/migrations/20270101020000_combined_stock_recipes.sql` only after
+pausing sales and completing active dine-in orders. Update and install the
+matching cashier app on every device and deploy the matching admin app before
+resuming. The same product may have recipes in both lists, but the same material
+must not be present in both lists for the same product and branch. Existing
+conflicts block affected sales and wastage until a duplicate is removed. Cashier
+material edits require the updated app.
+
+The `20270101030000_partial_admin_recipe_stock.sql` migration changes cashier
+sales so admin recipe materials deduct at most the available branch stock.
+Sales are allowed when those materials are unavailable; missing quantities are
+not deducted later. Cashier-managed materials and products without recipes
+still require sufficient stock. Recipe conflicts still block affected sales.
+Complete active dine-in orders and pause sales before applying the migration,
+then deploy the matching cashier app before resuming. Day-end wastage retains
+its existing stock checks.
 
 Apply `supabase/migrations/20261224010000_avoid_cashier_recipe_double_deduction.sql`
 with the current cashier app: normal cashier orders and edits adjust recipe stock
@@ -107,6 +147,13 @@ Estimated wastage remains an operating expense and drawer deduction. The
 drawer gross profit (sales after expenses) is before GRNs and is not the gross
 profit in the profit and loss statement.
 
+The separate recipe-based COGS estimate at the bottom of the report uses the
+selected sales, current admin recipes and the latest GRN unit price dated on or
+before the report end date. Main reports use main-branch and warehouse GRNs;
+franchise reports use their branch GRNs. It is not a historical cost record and
+does not affect profit or drawer calculations. Missing recipes, prices or
+incompatible units make the estimate incomplete rather than zero.
+
 Apply `supabase/migrations/20261227010000_report_opening_balances.sql` before
 deploying this report. Main admins can save opening cash separately for each
 exact date range or current open period. An open period is identified by its
@@ -132,10 +179,14 @@ top-ups, so replace those deployments as well.
 
 Apply `supabase/migrations/20261224020000_separate_admin_recipes.sql` before
 deploying the updated admin app. It copies existing recipes into a separate admin
-recipe set; existing cashier links stay unchanged. Cashier links control stock
-deductions and availability. Admin recipes are editable in **Product Recipes**
-or via **Manage admin recipe** on a product card and do not deduct stock. Both
-sets support branch-specific overrides of all-branches entries.
+recipe set; existing cashier links stay unchanged. With the combined-stock
+migration above, both lists control stock deductions and availability. Admin
+recipes are editable in **Product Recipes** or via **Manage admin recipe** on a
+product card. Both sets support branch-specific overrides of all-branches entries.
+The saved recipes list shows the effective recipes for the selected scope; use
+**Edit recipe** to load one into the editor without losing other drafts. Saved
+recipes and individual materials can be removed from their own scope; removing a
+branch override restores its all-branches recipe when one exists.
 
 Admin ingredient usage is calculated from sales and the current admin recipes;
 editing a recipe therefore recalculates past usage. Cancelled orders and unpaid
