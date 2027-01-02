@@ -36,12 +36,31 @@ to when they were recorded; historical filters use their selected dates.
 
 ## Recipe-backed stock
 
-Branch availability for a recipe-backed product is the number of whole items
-that can be made from the combined admin and cashier materials for that branch.
-Each list's branch-specific recipes independently override its all-branches
-recipes. The products page sums branch availability
-separately from stored warehouse stock; update or distribute raw materials
-instead of editing derived branch quantities.
+Products linked through cashier Manage Materials show availability calculated
+from their cashier-managed materials. Admin Product Recipes alone do not change
+the displayed product quantity or prevent a sale when their material stock is
+empty. Each recipe list's branch-specific recipes independently override its
+all-branches recipes. Product stock and raw-material stock are managed
+separately.
+
+Apply `supabase/migrations/20270102030000_cashier_shared_material_stock.sql`
+after pausing sales and completing all active dine-in orders. Update the
+cashier app on every device before resuming sales. Products with cashier
+material links require and deduct those materials, not separate product stock.
+Products with only admin recipes still require product stock; admin materials
+continue to deduct only what is available. Pending takeaways created before
+the migration retain their original stock reservations.
+
+Apply `supabase/migrations/20270102020000_cashier_material_availability.sql` to
+make new day-end snapshots follow the same display rules. Install the matching
+admin and cashier app versions.
+
+Apply `supabase/migrations/20270102010000_product_and_material_stock.sql` before
+deploying this admin app. Pause sales and complete all active dine-in orders
+first; existing pending takeaways retain their original reservations. This
+earlier migration deducts both product and material stock; the later
+shared-material migration above changes this for cashier-linked products.
+A missing branch stock row counts as zero, regardless of legacy product quantity.
 
 Day-end reports compare physical counts with system stock captured at
 submission. Older reports without captured stock compare against current stock.
@@ -154,6 +173,10 @@ franchise reports use their branch GRNs. It is not a historical cost record and
 does not affect profit or drawer calculations. Missing recipes, prices or
 incompatible units make the estimate incomplete rather than zero.
 
+Use **Download PDF** on the report to save the selected period and branch,
+including the financial breakdowns and recipe-cost estimate. The button is
+available after report data loads successfully.
+
 Apply `supabase/migrations/20261227010000_report_opening_balances.sql` before
 deploying this report. Main admins can save opening cash separately for each
 exact date range or current open period. An open period is identified by its
@@ -180,7 +203,7 @@ top-ups, so replace those deployments as well.
 Apply `supabase/migrations/20261224020000_separate_admin_recipes.sql` before
 deploying the updated admin app. It copies existing recipes into a separate admin
 recipe set; existing cashier links stay unchanged. With the combined-stock
-migration above, both lists control stock deductions and availability. Admin
+migration above, both lists control material stock deductions. Admin
 recipes are editable in **Product Recipes** or via **Manage admin recipe** on a
 product card. Both sets support branch-specific overrides of all-branches entries.
 The saved recipes list shows the effective recipes for the selected scope; use

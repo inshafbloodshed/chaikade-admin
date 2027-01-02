@@ -2,7 +2,8 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { supabase } from '../lib/supabase';
 import AdminSidebar from '../components/AdminSidebar';
 import { getProfile } from '../lib/auth';
-import { recipeAvailability, combinedRecipesForBranch } from '../lib/recipeStock';
+import { displayBranchStock } from '../lib/productStock';
+import { recipesForBranch } from '../lib/recipeStock';
 import { fetchAllRows } from '../lib/fetchAllRows';
 import ProductRecipes from './ProductRecipes';
 
@@ -66,7 +67,7 @@ export default function Products() {
     const currentProfile = await getProfile(true);
     const isFranchiseAdmin = currentProfile?.role === 'franchise_admin';
     setProfile(currentProfile);
-    const [{ data: prods, error: productsError }, { data: allStock, error: stockError }, { data: wh, error: warehouseError }, { data: cashiers, error: cashiersError }, { data: recipes, error: recipeError }, { data: adminRecipes, error: adminRecipeError }] =
+    const [{ data: prods, error: productsError }, { data: allStock, error: stockError }, { data: wh, error: warehouseError }, { data: cashiers, error: cashiersError }, { data: recipes, error: recipeError }] =
       await Promise.all([
         supabase.from('products').select('*').order('name', { ascending: true }),
         isFranchiseAdmin
@@ -83,21 +84,16 @@ export default function Products() {
           : supabase.from('cashiers').select('branch_type, location, name'),
         fetchAllRows(() => supabase.from('product_recipes').select('*').order('id'))
           .then((data) => ({ data, error: null }), (error) => ({ data: null, error })),
-        fetchAllRows(() => supabase.from('admin_product_recipes').select('*').order('id'))
-          .then((data) => ({ data, error: null }), (error) => ({ data: null, error })),
       ]);
 
-    const loadFailure = productsError || stockError || warehouseError || cashiersError || recipeError || adminRecipeError;
+    const loadFailure = productsError || stockError || warehouseError || cashiersError || recipeError;
     if (loadFailure) {
       setLoadError(`Unable to load products: ${loadFailure.message}`);
       setLoading(false);
       return;
     }
     setProducts(prods || []);
-    setRecipeRows([
-      ...(recipes || []).map((row) => ({ ...row, source: 'cashier' })),
-      ...(adminRecipes || []).map((row) => ({ ...row, source: 'admin' })),
-    ]);
+    setRecipeRows((recipes || []).map((row) => ({ ...row, source: 'cashier' })));
 
     // branches
     const map = isFranchiseAdmin
@@ -389,16 +385,10 @@ export default function Products() {
   };
 
   const recipeMaps = useMemo(() => Object.fromEntries(
-    branches.map((branch) => [branch.key, combinedRecipesForBranch(recipeRows, branch.key)])
+    branches.map((branch) => [branch.key, recipesForBranch(recipeRows, branch.key)])
   ), [branches, recipeRows]);
-  const branchQty = (product, branch) => {
-    const rules = recipeMaps[branch]?.[String(product.id)];
-    const ingredientStock = Object.fromEntries(products.filter((p) => p.is_raw).map((p) => [
-      String(p.id), Number(stockMap[p.id]?.[branch] ?? 0),
-    ]));
-    return (product.is_raw ? null : recipeAvailability(rules, ingredientStock))
-      ?? Number(stockMap[product.id]?.[branch] ?? (!product.is_raw && branch === 'main' ? product.qty : 0) ?? 0);
-  };
+  const branchQty = (product, branch) =>
+    displayBranchStock(product, stockMap, branch, recipeMaps[branch]?.[String(product.id)]);
 
   // Selected branch label
   const selectedBranchLabel =
@@ -621,15 +611,12 @@ export default function Products() {
             <div className="prod-grid">
               {products.map((p) => {
                 const wh = warehouseMap[p.id] ?? 0;
-                const selectedRules = !p.is_raw && recipeMaps[selectedBranch]?.[String(p.id)]?.length;
-                const hasConflict = (branch) => recipeMaps[branch]?.[String(p.id)]?.some((rule) => rule.conflict);
-                const selectedConflict = !p.is_raw && hasConflict(selectedBranch);
-                const anyConflict = !p.is_raw && branches.some((b) => hasConflict(b.key));
-                const hasRecipe = !p.is_raw && branches.some((b) => recipeMaps[b.key]?.[String(p.id)]?.length);
+                const hasCashierRecipe = !p.is_raw && branches.some((b) => recipeMaps[b.key]?.[String(p.id)]?.length);
+                const selectedHasRecipe = !p.is_raw && recipeMaps[selectedBranch]?.[String(p.id)]?.length;
                 const selectedQty = branchQty(p, selectedBranch);
-                const total = isFranchiseAdmin
-                  ? selectedQty
-                  : hasRecipe ? branches.reduce((sum, b) => sum + branchQty(p, b.key), 0) : totalStock(p.id);
+                const total = isFranchiseAdmin ? selectedQty : hasCashierRecipe
+                  ? branches.reduce((sum, b) => sum + branchQty(p, b.key), 0)
+                  : totalStock(p.id);
                 const isLow = total <= p.min_qty;
                 const isSelectedLow = selectedQty <= p.min_qty;
                 const editingThis = quickEdit === p.id;
@@ -646,11 +633,11 @@ export default function Products() {
 
                       <div className="prod-stock-summary">
                         <div className="stock-sum-row">
-                          <span>{hasRecipe && !isFranchiseAdmin ? 'Branch availability' : 'Total Stock'}</span>
-                          <strong className={isLow ? 'low-qty' : ''}>{anyConflict ? 'Recipe conflict' : total}</strong>
+                          <span>{hasCashierRecipe && !isFranchiseAdmin ? 'Branch availability' : 'Total Stock'}</span>
+                          <strong className={isLow ? 'low-qty' : ''}>{total}</strong>
                         </div>
                         {!isFranchiseAdmin && <div className="stock-sum-row">
-                          <span>{hasRecipe ? 'Warehouse (stored)' : 'Warehouse'}</span>
+                          <span>Warehouse</span>
                           <strong>{wh}</strong>
                         </div>}
 
@@ -672,8 +659,8 @@ export default function Products() {
                             </div>
                           ) : (
                             <div className="prod-stock-value-group">
-                              <strong className={isSelectedLow ? 'low-qty' : ''}>{selectedConflict ? 'Recipe conflict' : selectedQty}</strong>
-                              {!isFranchiseAdmin && !selectedRules && <button className="quick-edit-btn" onClick={() => startQuickEdit(p)} title="Quick edit stock">✏️</button>}
+                              <strong className={isSelectedLow ? 'low-qty' : ''}>{selectedQty}</strong>
+                              {!isFranchiseAdmin && !selectedHasRecipe && <button className="quick-edit-btn" onClick={() => startQuickEdit(p)} title="Quick edit stock">✏️</button>}
                             </div>
                           )}
                         </div>
@@ -682,7 +669,7 @@ export default function Products() {
                         {!isFranchiseAdmin && branches.filter((b) => b.key !== selectedBranch).map((b) => (
                           <div key={b.key} className="stock-sum-row branch-other-row">
                             <span>{b.label}</span>
-                            <strong>{hasConflict(b.key) ? 'Recipe conflict' : branchQty(p, b.key)}</strong>
+                            <strong>{branchQty(p, b.key)}</strong>
                           </div>
                         ))}
 
@@ -690,7 +677,7 @@ export default function Products() {
                       </div>
                     </div>
 
-                    {isLow && <div className="prod-low-badge">{anyConflict ? 'RECIPE CONFLICT' : 'LOW'}</div>}
+                    {isLow && <div className="prod-low-badge">LOW</div>}
 
                     {(!isFranchiseAdmin || (!p.is_raw && ['main', profile.branch].includes(p.branch_type || 'main'))) && (
                       <div className="prod-card-actions">
@@ -701,7 +688,7 @@ export default function Products() {
                         )}
                         {!isFranchiseAdmin && (
                           <>
-                            {!hasRecipe && <button className="prod-edit-btn" onClick={() => openDistribute(p)}>📤 Distribute</button>}
+                            <button className="prod-edit-btn" onClick={() => openDistribute(p)}>📤 Distribute</button>
                             <button className="prod-edit-btn" onClick={() => openEdit(p)}>✏️ Edit</button>
                             <button className="prod-delete-btn" onClick={() => handleDelete(p)}>🗑</button>
                           </>

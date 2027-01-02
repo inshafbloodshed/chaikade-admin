@@ -2,7 +2,8 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 import AdminSidebar from '../components/AdminSidebar';
 import { getProfile } from '../lib/auth';
-import { recipeAvailability, recipesForBranch } from '../lib/recipeStock';
+import { displayBranchStock } from '../lib/productStock';
+import { recipesForBranch } from '../lib/recipeStock';
 import { fetchAllRows } from '../lib/fetchAllRows';
 import { getBusinessDayTimestampRange, getCurrentBusinessDate } from '../lib/businessDay';
 import './DayEndAdmin.css';
@@ -187,13 +188,8 @@ export default function DayEndAdmin() {
       (bs || []).forEach((s) => {
         stockByProduct[s.product_id] = s.qty;
       });
+      const stockByBranch = Object.fromEntries((bs || []).map((s) => [s.product_id, { [branch]: s.qty }]));
       const branchRecipes = recipesForBranch(recipes || [], branch);
-      (prods || []).forEach((product) => {
-        if (product.is_raw) return;
-        const available = recipeAvailability(branchRecipes[String(product.id)], stockByProduct);
-        if (available !== null) stockByProduct[product.id] = available;
-      });
-
       const prodByName = {};
       (prods || []).forEach((p) => {
         if (p.name) prodByName[p.name.toLowerCase().trim()] = p;
@@ -219,10 +215,11 @@ export default function DayEndAdmin() {
           ? (prods || []).find((p) => String(p.id) === String(m.product_id))
           : findProduct(m.item_name);
         const captured = Object.prototype.hasOwnProperty.call(m, 'expected_qty');
-        const conflict = captured ? Boolean(m.recipe_conflict)
-          : Boolean(matched && branchRecipes[String(matched.id)]?.some((rule) => rule.conflict));
-        const actualQty = conflict || (captured && m.expected_qty == null)
-          ? null : captured ? Number(m.expected_qty) : matched ? Number(stockByProduct[matched.id] ?? 0) : null;
+        const conflict = captured && Boolean(m.recipe_conflict);
+        const actualQty = (captured && m.expected_qty == null)
+          ? null : captured ? Number(m.expected_qty) : matched
+            ? displayBranchStock(matched, stockByBranch, branch, branchRecipes[String(matched.id)])
+            : null;
         const cashierQty = m.qty === null || m.qty === undefined ? null : Number(m.qty);
         return {
           item_name: m.item_name,

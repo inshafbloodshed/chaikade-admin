@@ -2,7 +2,8 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 import AdminSidebar from '../components/AdminSidebar';
 import { getProfile } from '../lib/auth';
-import { recipeAvailability, combinedRecipesForBranch } from '../lib/recipeStock';
+import { combinedRecipesForBranch } from '../lib/recipeStock';
+import { displayBranchStock } from '../lib/productStock';
 import { fetchAllRows } from '../lib/fetchAllRows';
 import { startDashboardLiveRefresh } from '../lib/dashboardLiveRefresh';
 import { isInCurrentPeriod, loadCurrentPeriods } from '../lib/currentPeriods';
@@ -341,21 +342,7 @@ export default function Dashboard() {
   // ---- Low-stock helper ----
   const stockForBranch = useCallback((pid, branch) => {
     const product = products.find((entry) => entry.id === pid);
-    if (!product?.is_raw) {
-      const rawStock = Object.fromEntries(products.filter((entry) => entry.is_raw).map((entry) => [
-        String(entry.id), Number(branchStockMap[entry.id]?.[branch] ?? 0),
-      ]));
-      const derived = recipeAvailability(recipeMaps[branch]?.[String(pid)], rawStock);
-      if (derived !== null) return derived;
-    }
-    const branchQty = branchStockMap[pid]?.[branch];
-    if (branchQty !== undefined) return branchQty;
-    if (branch === 'main' && !product?.is_raw) {
-      return (product?.branch_type || 'main') === 'main'
-        ? Number(product?.qty || 0)
-        : 0;
-    }
-    return 0;
+    return product ? displayBranchStock(product, branchStockMap, branch, recipeMaps[branch]?.[String(pid)]) : 0;
   }, [branchStockMap, products, recipeMaps]);
 
   const lowStockEntries = useMemo(() => {
@@ -699,9 +686,7 @@ export default function Dashboard() {
                               </div>
                             </div>
                             <span className="list-qty red-text">
-                              {recipeMaps[branch]?.[String(p.id)]?.some((rule) => rule.conflict)
-                                ? 'Recipe conflict: remove the duplicate material'
-                                : `${q} remaining · min ${p.min_qty ?? 0}`}
+                              {`${q} remaining · min ${p.min_qty ?? 0}`}
                             </span>
                             {profile?.role !== 'franchise_admin' && (
                               <span className="list-branch">Warehouse {wh}</span>

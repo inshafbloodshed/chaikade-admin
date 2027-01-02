@@ -37,6 +37,7 @@
   display: flex;
   align-items: center;
   gap: 20px;
+  flex-wrap: wrap;
 }
 
 .reports-refresh {
@@ -54,6 +55,12 @@
 .reports-refresh:disabled {
   cursor: wait;
   opacity: 0.65;
+}
+
+.reports-pdf {
+  border-color: #b35423;
+  background: #b35423;
+  color: #fff;
 }
 
 .reports-header-note strong {
@@ -446,7 +453,8 @@
   .reports-page .admin-header {
     flex-direction: row;
     align-items: center;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
+    gap: 12px;
   }
 
   .reports-page .admin-header > div:first-child {

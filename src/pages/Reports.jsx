@@ -84,6 +84,9 @@ export default function Reports() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [lastUpdated, setLastUpdated] = useState(null);
+  const [loadedSelection, setLoadedSelection] = useState('');
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState('');
   const [expenseLoadError, setExpenseLoadError] = useState('');
   const [ordersLoadError, setOrdersLoadError] = useState('');
   const [purchasesLoadError, setPurchasesLoadError] = useState('');
@@ -323,7 +326,10 @@ export default function Reports() {
     setWastage(businessWastageData);
     setOtherExpenses(businessOtherExpenses);
     setOpeningBalance({ key: openingKey, amount: openingData ? Number(openingData.amount) : null });
-    if (!ordersError && !purchasesError && !otherExpensesError) setLastUpdated(new Date());
+    if (!ordersError && !purchasesError && !otherExpensesError) {
+      setLastUpdated(new Date());
+      setLoadedSelection(JSON.stringify([fromDate, toDate, currentPeriod]));
+    }
     } catch (error) {
       if (requestId === loadRequestRef.current) setReportLoadError(`Unable to load report: ${error.message}`);
     } finally {
@@ -484,6 +490,28 @@ export default function Reports() {
     setToDate(to);
   };
 
+  const canExport = !loading && !refreshing && !exporting && lastUpdated
+    && !reportLoadError && !ordersLoadError && !purchasesLoadError && !expenseLoadError
+    && loadedSelection === JSON.stringify([fromDate, toDate, currentPeriod]);
+
+  const downloadPdf = async () => {
+    if (!canExport) return;
+    setExportError('');
+    setExporting(true);
+    try {
+      const { createReportPdf, reportPdfFilename } = await import('../lib/reportPdf');
+      const pdf = createReportPdf({
+        report, recipeCost, recipeCostError, openingBalance: openingBalance.amount,
+        isFranchiseAdmin, fromDate, toDate, currentPeriod, lastUpdated,
+      });
+      pdf.save(reportPdfFilename(fromDate, toDate, currentPeriod));
+    } catch (error) {
+      setExportError(`Unable to download PDF: ${error.message || 'Unknown error'}`);
+    } finally {
+      setExporting(false);
+    }
+  };
+
   return (
     <div className="admin-root reports-page">
       <AdminSidebar />
@@ -506,10 +534,14 @@ export default function Reports() {
             <button type="button" className="reports-refresh" onClick={() => loadData(true)} disabled={refreshing}>
               {refreshing ? 'Updating…' : 'Refresh'}
             </button>
+            <button type="button" className="reports-refresh reports-pdf" onClick={downloadPdf} disabled={!canExport}>
+              {exporting ? 'Creating PDF…' : 'Download PDF'}
+            </button>
           </div>
         </header>
 
         <section className="admin-content reports-content">
+        {exportError && <div className="error" role="alert">{exportError}</div>}
         <div className="reports-update-status" role="status">
           {refreshing ? 'Updating report…' : lastUpdated ? `Last updated ${lastUpdated.toLocaleTimeString()}` : 'Waiting for report data'}
           <span>Auto-refreshes every 15 seconds</span>
